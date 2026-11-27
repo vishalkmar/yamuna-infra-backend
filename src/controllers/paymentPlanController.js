@@ -5,7 +5,7 @@ const PaymentPlanModel = require('../models/PaymentPlanModel');
 const UserModel = require('../models/UserModel');
 const cashfree = require('../services/cashfreeService');
 const config = require('../config/env');
-const { notifyPaid } = require('../services/paymentNotify');
+const events = require('../services/customerEvents');
 const { streamStatementPdf } = require('../services/invoiceService');
 
 async function assertOwner(req, propertyId) {
@@ -126,11 +126,7 @@ exports.verify = asyncHandler(async (req, res) => {
         method: 'Cashfree', source: 'online', txnId: order.order_id, recordedBy: 'app',
         amount: Number(order.amount),
       });
-      const ctx = await PaymentPlanModel.getContext(order.property_id);
-      await notifyPaid(ctx, {
-        label: already.label, amount: Number(already.amount), paidAmount: Number(order.amount),
-        txnId: order.order_id,
-      }, { source: 'online' });
+      events.installmentPaid(order.installment_id, { source: 'online', actor: 'app' });
     }
   }
 

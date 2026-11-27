@@ -12,7 +12,7 @@ function parseSender() {
 }
 
 // ---------- Brevo (Sendinblue) HTTP API — port 443, works on Render ----------
-async function sendViaBrevo(to, subject, text, html) {
+async function sendViaBrevo(to, subject, text, html, attachments) {
   const sender = parseSender();
   const res = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
@@ -27,6 +27,11 @@ async function sendViaBrevo(to, subject, text, html) {
       subject,
       htmlContent: html || `<pre style="font:14px sans-serif">${text || ''}</pre>`,
       textContent: text || undefined,
+      // Files travel inside the email (base64), so they download straight
+      // from the inbox — no website visit needed.
+      attachment: attachments && attachments.length
+        ? attachments.map(a => ({ name: a.name, content: Buffer.from(a.content).toString('base64') }))
+        : undefined,
     }),
   });
   if (!res.ok) {
@@ -63,17 +68,21 @@ async function smtpTransport() {
 // Send one email. Uses Brevo HTTP API when BREVO_API_KEY is set (recommended on
 // Render/cPanel which block outbound SMTP); otherwise falls back to SMTP.
 // Resolves { delivered, ... }; never throws.
-async function sendEmail(to, subject, text, html) {
+// attachments (optional): [{ name, content: Buffer, contentType? }]
+async function sendEmail(to, subject, text, html, attachments) {
   try {
     if (config.brevo.apiKey) {
-      return await sendViaBrevo(to, subject, text, html);
+      return await sendViaBrevo(to, subject, text, html, attachments);
     }
     const t = await smtpTransport();
     if (!t) {
       console.warn('[email] No transport configured — logging instead:', to, subject);
       return { delivered: false, reason: 'no_transport' };
     }
-    const info = await t.sendMail({ from: config.smtp.from, to, subject, text, html });
+    const info = await t.sendMail({
+      from: config.smtp.from, to, subject, text, html,
+      attachments: (attachments || []).map(a => ({ filename: a.name, content: a.content, contentType: a.contentType })),
+    });
     return { delivered: true, messageId: info.messageId };
   } catch (e) {
     console.warn('[email] send failed:', e.message);

@@ -1,4 +1,6 @@
 const { pool } = require('../config/db');
+const { ensureColumns } = require('../utils/ensureColumns');
+const ensureSosCols = () => ensureColumns('sos_requests', { ack_by: 'VARCHAR(120) NULL', response_note: 'VARCHAR(1000) NULL' });
 
 // Admin-managed SOS dispatch number + emergency services, plus live alert feed.
 const SosAdminModel = {
@@ -75,9 +77,38 @@ const SosAdminModel = {
     return rows;
   },
 
-  async acknowledge(id) {
+  async acknowledge(id, by) {
+    await ensureSosCols();
     const [r] = await pool.query(
-      `UPDATE sos_requests SET status = 'resolved', ack_at = NOW() WHERE id = ? AND status = 'active'`, [id],
+      `UPDATE sos_requests SET status = 'resolved', ack_at = NOW(), ack_by = ? WHERE id = ? AND status = 'active'`, [by || null, id],
+    );
+    return r.affectedRows > 0;
+  },
+
+  // Full SOS log for the admin table: when, who, which flat, how the office responded.
+  async history() {
+    await ensureSosCols();
+    const [rows] = await pool.query(
+      `SELECT s.id, s.created_at AS createdAt, s.status, s.notes, s.lat, s.lng,
+              s.ack_at AS ackAt, s.ack_by AS ackBy, s.response_note AS responseNote,
+              TIMESTAMPDIFF(SECOND, s.created_at, s.ack_at) AS responseSecs,
+              u.id AS userId, u.name, u.mobile AS phone,
+              up.flat_no AS flatNo, up.tower, up.floor, up.project_name AS projectName
+       FROM sos_requests s
+       JOIN users u ON u.id = s.user_id
+       LEFT JOIN user_properties up
+              ON up.id = (SELECT id FROM user_properties p WHERE p.user_id = u.id ORDER BY id ASC LIMIT 1)
+       ORDER BY s.created_at DESC LIMIT 5000`,
+    );
+    return rows;
+  },
+
+  // Record the office's response (status + note); first response stamps ack time.
+  async respond(id, { status, note }, by) {
+    await ensureSosCols();
+    const [r] = await pool.query(
+      `UPDATE sos_requests SET status = ?, response_note = ?, ack_by = COALESCE(ack_by, ?), ack_at = COALESCE(ack_at, NOW())
+       WHERE id = ?`, [status, note || null, by || null, id],
     );
     return r.affectedRows > 0;
   },

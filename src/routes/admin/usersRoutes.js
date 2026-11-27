@@ -94,11 +94,54 @@ router.get(
 
 router.get('/:id', requireAdmin(), ctrl.detail);
 router.get('/:id/bookings', requireAdmin(), ctrl.bookings);
+// Send this resident an email from the office (subject, message, attachments).
+// The address is always the one on file. Logged in Communications + bell.
+{
+  const multer = require('multer');
+  const mailUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 5 } });
+  router.post('/:id/email', requireAdmin(), mailUpload.array('files', 5), async (req, res, next) => {
+    try {
+      const { pool } = require('../../config/db');
+      const hub = require('../../services/notifyHub');
+      const tpl = require('../../services/emailTemplates');
+      const subject = String(req.body.subject || '').trim().slice(0, 200);
+      const message = String(req.body.body || '').trim().slice(0, 20000);
+      if (!subject || !message) return res.status(400).json({ success: false, message: 'Subject and message are required' });
+      const [[u]] = await pool.query('SELECT id, name, email FROM users WHERE id = ?', [req.params.id]);
+      if (!u) return res.status(404).json({ success: false, message: 'Resident not found' });
+      if (!u.email) return res.status(400).json({ success: false, message: 'This resident has no email address on file' });
+      const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      const files = (req.files || []).map(f => ({ name: f.originalname, content: f.buffer, contentType: f.mimetype }));
+      const html = tpl.layout({
+        preheader: message.slice(0, 120), heading: esc(subject),
+        intro: `Dear ${esc(u.name || 'Resident')},`,
+        body: `<div style="font-size:14px;line-height:1.7;color:#334155;white-space:pre-line">${esc(message)}</div>
+          ${files.length ? `<p style="font-size:13px;color:#64748B;margin-top:16px">📎 ${files.length} attachment(s) included with this email.</p>` : ''}
+          <p style="font-size:14px;color:#334155;margin-top:18px">Regards,<br/>${esc(req.admin?.name || 'Office')}<br/>Shri Yamuna Infra</p>`,
+      });
+      const r = await hub.dispatch({
+        userId: u.id, event: 'admin_email', title: `📧 ${subject}`,
+        body: `The office sent you an email${files.length ? ` with ${files.length} attachment(s)` : ''}. Check ${u.email}.`,
+        icon: '📧', category: 'document', link: 'notifications', refType: 'email',
+        meta: { subject, message: message.slice(0, 2000), files: files.map(f => f.name) },
+        email: { subject, html, text: `${message}\n\n— ${req.admin?.name || 'Office'}, Shri Yamuna Infra` },
+        attachments: files, actor: req.admin?.name || 'admin',
+      });
+      const ok = r?.log?.emailStatus === 'sent';
+      return res.status(ok ? 200 : 502).json({ success: ok, message: ok ? `Email sent to ${u.email}` : `Email could not be sent${r?.log?.emailError ? `: ${r.log.emailError}` : ''}`, data: r?.log || null });
+    } catch (e) { return next(e); }
+  });
+}
+
+// Who did what to this resident (from the admin audit log).
+router.get('/:id/audit', requireAdmin(), (req, res, next) => require('../../models/AdminAuditModel').forResident(req.params.id)
+  .then(data => res.json({ success: true, message: 'OK', data })).catch(next));
 
 // ----- Resident CRUD (admin-managed onboarding) — manager & superadmin -----
 router.post('/', requireAdmin(['superadmin', 'manager']), validate({ body: createUserSchema }), ctrl.create);
 router.put('/:id', requireAdmin(['superadmin', 'manager']), validate({ body: updateUserSchema }), ctrl.update);
 router.delete('/:id', requireAdmin(['superadmin', 'manager']), ctrl.remove);
+router.post('/:id/send-welcome', requireAdmin(['superadmin', 'manager']), ctrl.sendWelcome);
 
 // ----- Properties -----
 router.post('/:id/properties', requireAdmin(['superadmin', 'manager']), validate({ body: propertySchema }), ctrl.addProperty);

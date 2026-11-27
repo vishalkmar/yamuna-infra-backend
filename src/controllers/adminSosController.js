@@ -40,7 +40,7 @@ exports.activeAlerts = asyncHandler(async (req, res) => {
 
 // POST /api/admin/sos/alerts/:id/ack
 exports.ackAlert = asyncHandler(async (req, res) => {
-  await SosAdminModel.acknowledge(req.params.id);
+  await SosAdminModel.acknowledge(req.params.id, req.admin?.name);
   return success(res, { id: Number(req.params.id) }, 'Alert acknowledged');
 });
 

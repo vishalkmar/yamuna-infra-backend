@@ -47,7 +47,10 @@ async function bootstrap() {
     console.error('     Make sure MySQL is running and .env credentials are correct.');
   }
 
-  app.listen(config.port, () => {
+  const server = require('http').createServer(app);
+  require('./services/realtime').attach(server);
+  require('./services/customerEvents').startScheduler();
+  server.listen(config.port, () => {
     console.log(`[server] Yamuna Infra API running on http://localhost:${config.port}`);
     console.log(`[server] Health check: http://localhost:${config.port}/api/health`);
     console.log(`[server] Environment: ${config.env}`);

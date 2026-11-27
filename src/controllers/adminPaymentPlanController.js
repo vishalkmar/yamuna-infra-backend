@@ -2,7 +2,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const { success } = require('../utils/response');
 const AppError = require('../utils/AppError');
 const PaymentPlanModel = require('../models/PaymentPlanModel');
-const { notifyPaid } = require('../services/paymentNotify');
+const events = require('../services/customerEvents');
 const { streamStatementPdf } = require('../services/invoiceService');
 
 // GET /api/admin/payment-plan/properties?search=
@@ -47,13 +47,8 @@ exports.markPaid = asyncHandler(async (req, res) => {
     method: method || 'Cash', source: 'cash', txnId, paidAt, amount,
     recordedBy: req.admin?.name || 'admin',
   });
-  // fire email + notification
-  const ctx = await PaymentPlanModel.getContext(propertyId);
-  const inst = await PaymentPlanModel.getInstallmentById(req.params.installmentId);
-  await notifyPaid(ctx, {
-    label: inst.label, amount: Number(inst.amount), paidAmount: inst.paid_amount != null ? Number(inst.paid_amount) : null,
-    txnId: inst.txn_id,
-  }, { source: 'cash' });
+  // receipt email (PDF) + in-app + push + office record
+  events.installmentPaid(req.params.installmentId, { source: 'cash', actor: req.admin?.name || 'admin' });
   const summary = await PaymentPlanModel.getSummary(propertyId);
   return success(res, { plan: summary.plan, ...summary }, 'Marked as paid');
 });

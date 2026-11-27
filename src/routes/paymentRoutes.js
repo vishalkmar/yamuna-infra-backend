@@ -30,6 +30,8 @@ router.post('/quick/initiate', validate({
     amount: Joi.number().min(1).max(200000),
     refId: Joi.alternatives(Joi.number().integer(), Joi.string().max(40)).allow(null),
     remarks: Joi.string().max(200).allow('', null),
+    // What was bought — shown on the receipt (name, qty, price/amount).
+    items: Joi.array().items(Joi.object().unknown(true)).max(50).optional(),
   }),
 }), quickPay.initiate);
 router.post('/quick/verify', validate({ body: Joi.object({ orderId: Joi.string().max(80).required() }) }), quickPay.verify);

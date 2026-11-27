@@ -205,14 +205,8 @@ const ConstructionModel = {
          VALUES (?, ?, ?, ?, ?)`,
         [propertyId, d.title, d.description || null, d.mediaUrl || null, d.mediaType || 'image'],
       );
-      const [[owner]] = await conn.query('SELECT user_id AS userId FROM user_properties WHERE id = ?', [propertyId]);
-      if (owner) {
-        await conn.query(
-          `INSERT INTO notifications (user_id, title, body, category, icon, link)
-           VALUES (?, ?, ?, 'construction', '🏗️', ?)`,
-          [owner.userId, d.title, d.description || 'New construction update', `construction:${propertyId}`],
-        );
-      }
+      // The resident's notification (in-app + push) is sent by
+      // customerEvents.constructionUpdate from the controller.
       await conn.commit();
       return r.insertId;
     } catch (e) {

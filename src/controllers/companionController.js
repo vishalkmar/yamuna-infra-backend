@@ -28,9 +28,12 @@ exports.reminders = asyncHandler(async (req, res) => {
 
 // POST /api/companion/reminders
 exports.addReminder = asyncHandler(async (req, res) => {
-  const { medicine, dosage, timeLabel } = req.body;
-  const r = await CompanionModel.addReminder({ userId: req.user.sub, medicine, dosage, timeLabel });
-  return success(res, { id: r.id }, `Reminder set for ${medicine} at ${timeLabel}.`, 201);
+  const title = req.body.title || req.body.medicine;
+  const note = req.body.note ?? req.body.dosage ?? null;
+  const { timeLabel, category, times, repeat, days, date } = req.body;
+  const r = await CompanionModel.addReminder({ userId: req.user.sub, medicine: title, dosage: note, note, category, timeLabel, times, repeat, days, date });
+  require('../services/customerEvents').reminderSet(req.user.sub, { id: r.id, title, note, category, timeLabel: r.times[0], times: r.times, repeat: r.repeat, days: r.days, date });
+  return success(res, { id: r.id, times: r.times, repeat: r.repeat, days: r.days }, `Reminder set for ${title}.`, 201);
 });
 
 // DELETE /api/companion/reminders/:id
@@ -79,4 +82,18 @@ exports.dailyContent = asyncHandler(async (req, res) => {
     }
   } catch (e) { /* table may not exist yet — fall through */ }
   return success(res, dailyContent());
+});
+
+// PUT /api/companion/reminders/:id — edit title / times / repeat
+exports.updateReminder = asyncHandler(async (req, res) => {
+  const ok = await CompanionModel.updateReminder(req.user.sub, Number(req.params.id), { ...req.body, medicine: req.body.title });
+  if (!ok) throw new AppError('Reminder not found', 404);
+  return success(res, { id: Number(req.params.id) }, 'Reminder updated');
+});
+
+// PATCH /api/companion/reminders/:id  { enabled } — on/off switch
+exports.toggleReminder = asyncHandler(async (req, res) => {
+  const ok = await CompanionModel.setReminderEnabled(req.user.sub, Number(req.params.id), req.body.enabled);
+  if (!ok) throw new AppError('Reminder not found', 404);
+  return success(res, { id: Number(req.params.id), enabled: req.body.enabled }, req.body.enabled ? 'Reminder on' : 'Reminder off');
 });

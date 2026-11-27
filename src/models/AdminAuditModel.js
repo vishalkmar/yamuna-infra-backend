@@ -1,16 +1,31 @@
 const { pool } = require('../config/db');
 const bcrypt = require('bcryptjs');
+const { ensureColumns } = require('../utils/ensureColumns');
+const ensureAuditCols = () => ensureColumns('audit_logs', { subject_user_id: 'BIGINT UNSIGNED NULL', details: 'TEXT NULL' });
 
 const AdminAuditModel = {
   // ---------- Audit log ----------
   async record(e) {
     try {
+      await ensureAuditCols();
       await pool.query(
-        `INSERT INTO audit_logs (admin_id, admin_name, action, entity, entity_id, path, status_code)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [e.adminId || null, e.adminName || null, e.action, e.entity || null, e.entityId || null, e.path || null, e.statusCode || null],
+        `INSERT INTO audit_logs (admin_id, admin_name, action, entity, entity_id, path, status_code, subject_user_id, details)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [e.adminId || null, e.adminName || null, e.action, e.entity || null, e.entityId || null, e.path || null, e.statusCode || null,
+         e.subjectUserId || null, e.details ? JSON.stringify(e.details).slice(0, 4000) : null],
       );
     } catch (_) { /* never let audit failures break a request */ }
+  },
+
+  // Everything the office did to one resident (profile, properties, payments,
+  // dockets, SOS responses, emails) — newest first.
+  async forResident(userId) {
+    await ensureAuditCols();
+    const [rows] = await pool.query(
+      `SELECT id, admin_id AS adminId, admin_name AS adminName, action, entity, entity_id AS entityId, path, details, created_at AS createdAt
+       FROM audit_logs WHERE subject_user_id = ? ORDER BY created_at DESC, id DESC LIMIT 2000`, [userId],
+    );
+    return rows.map(r => { let d = null; try { d = r.details ? JSON.parse(r.details) : null; } catch (_) { d = null; } return { ...r, details: d }; });
   },
 
   async list({ adminId, entity, action, from, to, page = 1, pageSize = 30 } = {}) {

@@ -21,4 +21,14 @@ router.delete('/services/:id', requireAdmin(MUT), ctrl.deleteService);
 router.get('/alerts/active', requireAdmin(), ctrl.activeAlerts);
 router.post('/alerts/:id/ack', requireAdmin(), ctrl.ackAlert);
 
+
+// SOS log + office response (who, when, what was done).
+const SosAdminModel = require('../../models/SosAdminModel');
+router.get('/alerts', requireAdmin(), (req, res, next) => SosAdminModel.history()
+  .then(data => res.json({ success: true, message: 'OK', data })).catch(next));
+router.post('/alerts/:id/respond', requireAdmin(), validate({
+  body: Joi.object({ status: Joi.string().valid('active', 'dispatched', 'resolved', 'cancelled').required(), note: Joi.string().allow('', null).max(1000) }),
+}), (req, res, next) => SosAdminModel.respond(req.params.id, req.body, req.admin?.name)
+  .then(ok => res.status(ok ? 200 : 404).json({ success: ok, message: ok ? 'Response saved' : 'Not found' })).catch(next));
+
 module.exports = router;

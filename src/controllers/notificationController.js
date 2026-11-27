@@ -25,3 +25,15 @@ exports.markAllRead = asyncHandler(async (req, res) => {
   const n = await NotificationModel.markAllRead(req.user.sub);
   return success(res, { updated: n }, 'All marked read');
 });
+
+// POST /api/notifications/device-token  { token, platform }
+exports.registerDevice = asyncHandler(async (req, res) => {
+  await require('../services/pushService').registerToken(req.user.sub, req.body.token, req.body.platform);
+  return success(res, null, 'Device registered');
+});
+
+// DELETE /api/notifications/device-token  { token }  (on logout)
+exports.unregisterDevice = asyncHandler(async (req, res) => {
+  await require('../services/pushService').removeToken(req.body.token);
+  return success(res, null, 'Device removed');
+});

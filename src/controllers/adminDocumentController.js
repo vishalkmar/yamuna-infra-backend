@@ -3,6 +3,7 @@ const { success } = require('../utils/response');
 const AppError = require('../utils/AppError');
 const fileStore = require('../services/fileStore');
 const UserDocumentModel = require('../models/UserDocumentModel');
+const events = require('../services/customerEvents');
 
 // POST /api/admin/documents/upload  (multipart: file, userId, [title], [kind])
 // Stores the file durably in MySQL (served at /files/<token>/<name>) AND creates
@@ -20,6 +21,8 @@ exports.uploadLocal = asyncHandler(async (req, res) => {
     || 'Booking Docket';
 
   await UserDocumentModel.add(userId, { title, url, kind });
+  // Email with the docket PDF attached + in-app/push that opens Booking Docket.
+  events.docketUploaded(userId, { title, url, actor: req.admin?.name || 'admin' });
   return success(res, await UserDocumentModel.listForUser(userId, kind), 'Docket uploaded', 201);
 });
 
@@ -38,6 +41,7 @@ exports.list = asyncHandler(async (req, res) => {
 exports.add = asyncHandler(async (req, res) => {
   const { userId, title, url, kind } = req.body;
   await UserDocumentModel.add(userId, { title, url, kind });
+  events.docketUploaded(userId, { title, url, actor: req.admin?.name || 'admin' });
   return success(res, await UserDocumentModel.listForUser(userId, kind), 'Document uploaded', 201);
 });
 

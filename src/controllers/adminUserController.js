@@ -3,6 +3,7 @@ const { success } = require('../utils/response');
 const AppError = require('../utils/AppError');
 const AdminUserModel = require('../models/AdminUserModel');
 const PaymentPlanModel = require('../models/PaymentPlanModel');
+const events = require('../services/customerEvents');
 
 // Create a payment plan + generate the installment schedule for a property.
 async function applyPlan(propertyId, plan) {
@@ -41,7 +42,17 @@ exports.create = asyncHandler(async (req, res) => {
   for (let i = 0; i < (user.properties || []).length; i++) {
     await applyPlan(user.properties[i].id, inputProps[i] && inputProps[i].plan);
   }
+  // Welcome email (personal + property + payment schedule, PDF attached) and
+  // an in-app notification — in the background so the form returns at once.
+  events.accountCreated(user.id, { actor: req.admin?.name || 'admin' });
   return success(res, user, 'Resident created', 201);
+});
+
+// POST /api/admin/users/:id/send-welcome — send the account summary again
+exports.sendWelcome = asyncHandler(async (req, res) => {
+  const r = await events.accountCreated(req.params.id, { actor: req.admin?.name || 'admin', resend: true });
+  if (r && r.skipped) throw new AppError('Resident not found', 404);
+  return success(res, r && r.log, r && r.log && r.log.emailStatus === 'sent' ? 'Welcome email sent' : 'Saved — email could not be sent (see status)');
 });
 
 // PUT /api/admin/users/:id  — update core fields + self-address

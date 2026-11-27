@@ -16,6 +16,8 @@ router.use('/diag', require('./admin/diagRoutes')); // temporary email/SMTP diag
 router.use('/audit', auditRouter);   // A19 (superadmin)
 router.use('/admins', adminsRouter); // A19 (superadmin)
 router.use('/users', require('./admin/usersRoutes'));       // A3
+router.use('/support', require('./chatRoutes').admin);        // support chat inbox
+router.use('/comms', require('./admin/commsRoutes'));       // customer emails / notifications / vouchers log
 router.use('/agents', require('./admin/agentsRoutes'));     // AMS — Agent Management (1.2/1.4/1.5)
 router.use('/inventory', require('./admin/inventoryRoutes')); // AMS — Projects/Towers/Units (2.1)
 router.use('/leads', require('./admin/leadsRoutes'));         // AMS — Leads CRM (2.3)

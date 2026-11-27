@@ -43,7 +43,8 @@ app.get('/files/:token/:name?', async (req, res, next) => {
     if (!f) return res.status(404).json({ success: false, message: 'File not found' });
     res.setHeader('Content-Type', f.mime);
     res.setHeader('Content-Length', f.size);
-    res.setHeader('Content-Disposition', `inline; filename="${f.filename}"`);
+    // ?dl=1 → save as a file (app Download button / email link), else preview.
+    res.setHeader('Content-Disposition', `${req.query.dl ? 'attachment' : 'inline'}; filename="${f.filename}"`);
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('Cache-Control', 'private, max-age=86400');
     return res.end(f.data);

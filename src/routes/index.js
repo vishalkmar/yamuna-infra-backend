@@ -48,6 +48,7 @@ router.use('/booking', bookingRoutes);
 router.use('/payment', paymentRoutes);
 router.use('/project', projectRoutes);
 router.use('/site-visit', siteVisitRoutes);
+router.use('/support/chat', require('./chatRoutes').resident); // WhatsApp-style support chat
 router.use('/support', supportRoutes);
 router.use('/possession', possessionRoutes);
 router.use('/snag', snagRoutes);

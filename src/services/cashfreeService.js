@@ -92,6 +92,35 @@ async function fetchOrder(orderId) {
   return data;
 }
 
+// Payment attempts of an order → the successful one's details, normalised
+// for receipts: { cfPaymentId, bankReference, mode, instrument, paidAt, message }.
+async function fetchPaymentDetails(orderId) {
+  try {
+    const res = await fetch(`${cfg.apiBase}/orders/${encodeURIComponent(orderId)}/payments`, { method: 'GET', headers: authHeaders() });
+    const list = await res.json().catch(() => []);
+    if (!res.ok || !Array.isArray(list)) return null;
+    const p = list.find(x => x.payment_status === 'SUCCESS') || list[0];
+    if (!p) return null;
+    const m = p.payment_method || {};
+    const kind = Object.keys(m)[0];
+    const d = kind ? m[kind] || {} : {};
+    const instrument = d.upi_id || (d.card_number && `${d.card_network || 'Card'} ${d.card_number}`) || d.netbanking_bank_name
+      || d.channel || d.provider || null;
+    return {
+      cfPaymentId: p.cf_payment_id != null ? String(p.cf_payment_id) : null,
+      bankReference: p.bank_reference || null,
+      mode: p.payment_group || kind || null,
+      instrument,
+      status: p.payment_status || null,
+      paidAt: p.payment_completion_time || p.payment_time || null,
+      message: p.payment_message || null,
+      amount: p.payment_amount != null ? Number(p.payment_amount) : null,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Webhook signature verification
 //
@@ -147,6 +176,7 @@ function mapOrderStatus(cashfreeStatus) {
 module.exports = {
   createOrder,
   fetchOrder,
+  fetchPaymentDetails,
   verifyWebhookSignature,
   mapOrderStatus,
 };

@@ -12,6 +12,7 @@ const config = require('../config/env');
 const cashfree = require('../services/cashfreeService');
 const page = require('../services/checkoutPage');
 const UserModel = require('../models/UserModel');
+const events = require('../services/customerEvents');
 
 const MAX_AMOUNT = 200000; // guard against a tampered client sending a huge amount
 
@@ -46,6 +47,7 @@ exports.initiate = asyncHandler(async (req, res) => {
   } catch (e) {
     throw new AppError(`Cashfree order failed: ${e.message}`, 502);
   }
+  await events.recordQuickOrder({ orderId, userId: req.user.sub, purpose, refId, amount, remarks, items: req.body.items });
   return success(res, {
     orderId,
     paymentSessionId: order.paymentSessionId,
@@ -67,6 +69,9 @@ exports.verify = asyncHandler(async (req, res) => {
     throw new AppError(`Could not verify with Cashfree: ${e.message}`, 502);
   }
   const status = cashfree.mapOrderStatus(raw?.order_status);
+  // Receipt email + notification once (idempotent per order id).
+  if (status === 'paid') events.quickPaid(req.user.sub, orderId, raw);
+  else if (status === 'failed' || status === 'cancelled') events.markQuickOrder(orderId, status);
   return success(res, {
     orderId, status, amount: Number(raw?.order_amount || 0), receiptCode: status === 'paid' ? orderId : null,
   }, status === 'paid' ? 'Payment verified' : 'Payment not yet paid');

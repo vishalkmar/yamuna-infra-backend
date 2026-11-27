@@ -269,6 +269,29 @@ exports.webhook = asyncHandler(async (req, res) => {
             });
           }
         }
+        // App checkouts (installments + bookings) — settle here too, so the
+        // receipt goes out even if the resident closed the app mid-payment.
+        const orderStatus = String(payload?.data?.order?.order_status || payload?.data?.payment?.payment_status || '').toUpperCase();
+        if (orderStatus === 'PAID' || orderStatus === 'SUCCESS') {
+          const events = require('../services/customerEvents');
+          const q = String(orderId).match(/^YIQ-(\d+)-/);
+          if (q) {
+            events.quickPaid(Number(q[1]), orderId, payload.data.order);
+          } else {
+            const PaymentPlanModel = require('../models/PaymentPlanModel');
+            const planOrder = await PaymentPlanModel.findOrder(orderId);
+            if (planOrder && planOrder.installment_id) {
+              await PaymentPlanModel.setOrderStatus(orderId, 'paid');
+              const inst = await PaymentPlanModel.getInstallmentById(planOrder.installment_id);
+              if (inst && !inst.is_paid) {
+                await PaymentPlanModel.markPaid(planOrder.installment_id, {
+                  method: 'Cashfree', source: 'online', txnId: orderId, recordedBy: 'webhook', amount: Number(planOrder.amount),
+                });
+                events.installmentPaid(planOrder.installment_id, { source: 'online', actor: 'app' });
+              }
+            }
+          }
+        }
       }
     } catch (e) {
       processError = e.message;

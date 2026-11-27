@@ -81,7 +81,8 @@ exports.deleteEntry = asyncHandler(async (req, res) => {
 exports.addUpdate = asyncHandler(async (req, res) => {
   const owner = await ConstructionModel.propertyOwner(req.params.propertyId);
   if (!owner) throw new AppError('Property not found', 404);
-  await ConstructionModel.addUpdate(req.params.propertyId, req.body);
+  const id = await ConstructionModel.addUpdate(req.params.propertyId, req.body);
+  require('../services/customerEvents').constructionUpdate(req.params.propertyId, { id, title: req.body.title, description: req.body.description, actor: req.admin?.name });
   return success(res, await ConstructionModel.getUpdates(req.params.propertyId), 'Update posted', 201);
 });
 

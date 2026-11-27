@@ -85,6 +85,11 @@ module.exports = {
   app: {
     baseUrl: process.env.APP_BASE_URL || 'http://localhost:4000',
     mobileScheme: process.env.MOBILE_APP_SCHEME || 'yamunainfra',
+    // Public URL of this API, for download links inside emails (works from
+    // background jobs too, where there is no request to read the host from).
+    publicApiUrl: (process.env.PUBLIC_API_URL
+      || (process.env.APP_BASE_URL && !/localhost|127\.0\.0\.1/.test(process.env.APP_BASE_URL) ? process.env.APP_BASE_URL : '')
+      || 'https://yamuna-infra-backend-0rqc.onrender.com').replace(/\/+$/, ''),
   },
 
   // Cloudinary — signed uploads from the admin portal (key stays server-side).

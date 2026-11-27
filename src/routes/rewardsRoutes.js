@@ -57,12 +57,39 @@ companion.post(
   '/reminders',
   validate({
     body: Joi.object({
-      medicine:  Joi.string().min(2).max(120).required(),
-      dosage:    Joi.string().max(80).allow('', null),
-      timeLabel: Joi.string().pattern(TIME).required(),
-    }),
+      // App sends title/note/category; older builds sent medicine/dosage.
+      title:     Joi.string().min(2).max(120),
+      medicine:  Joi.string().min(2).max(120),
+      note:      Joi.string().max(300).allow('', null),
+      dosage:    Joi.string().max(300).allow('', null),
+      category:  Joi.string().max(30).allow('', null),
+      timeLabel: Joi.string().pattern(TIME),
+      times:     Joi.array().items(Joi.string().pattern(TIME)).min(1).max(12),
+      repeat:    Joi.string().valid('once', 'daily', 'weekdays', 'weekends', 'custom'),
+      days:      Joi.array().items(Joi.number().integer().min(0).max(6)).max(7),
+      date:      Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).allow(null, ''),
+    }).or('title', 'medicine').or('timeLabel', 'times'),
   }),
   companionController.addReminder,
+);
+companion.put(
+  '/reminders/:id',
+  validate({
+    params: Joi.object({ id: Joi.number().integer().required() }),
+    body: Joi.object({
+      title: Joi.string().min(2).max(120).required(), note: Joi.string().max(300).allow('', null), category: Joi.string().max(30).allow('', null),
+      times: Joi.array().items(Joi.string().pattern(TIME)).min(1).max(12).required(),
+      repeat: Joi.string().valid('once', 'daily', 'weekdays', 'weekends', 'custom').required(),
+      days: Joi.array().items(Joi.number().integer().min(0).max(6)).max(7), date: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).allow(null, ''),
+      enabled: Joi.boolean(),
+    }),
+  }),
+  companionController.updateReminder,
+);
+companion.patch(
+  '/reminders/:id',
+  validate({ params: Joi.object({ id: Joi.number().integer().required() }), body: Joi.object({ enabled: Joi.boolean().required() }) }),
+  companionController.toggleReminder,
 );
 companion.delete(
   '/reminders/:id',
