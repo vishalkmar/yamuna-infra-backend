@@ -1,4 +1,10 @@
 const { pool } = require('../config/db');
+const { ensureColumns } = require('../utils/ensureColumns');
+
+function parseMeta(m) {
+  if (!m) return {};
+  try { return typeof m === 'string' ? JSON.parse(m) : m; } catch (_) { return {}; }
+}
 
 // Inventory catalog (AMS Module 2.1): agent_projects → towers → units. Pure DB layer,
 // camelCase aliases on read.
@@ -89,32 +95,56 @@ const AdminProjectModel = {
   },
 
   // ---------------- Towers ----------------
+  // Building details (floors, units/floor, configuration, rooms, amenities,
+  // site timings, completion…) live in a JSON `meta` column.
+  async ensureTowerMeta() {
+    await ensureColumns('project_towers', { meta: 'TEXT NULL' });
+  },
+
+  // Projects + their towers, for the resident property form dropdowns.
+  async options() {
+    await this.ensureTowerMeta();
+    const [projects] = await pool.query(
+      `SELECT id, name, location, city, state FROM agent_projects ORDER BY sort_order ASC, name ASC`,
+    );
+    const [towers] = await pool.query(
+      `SELECT id, project_id AS projectId, name, total_floors AS totalFloors, meta FROM project_towers ORDER BY sort_order ASC, id ASC`,
+    );
+    return projects.map(p => ({
+      ...p,
+      towers: towers.filter(t => t.projectId === p.id).map(t => ({ ...t, meta: parseMeta(t.meta) })),
+    }));
+  },
+
   async listTowers(projectId) {
+    await this.ensureTowerMeta();
     const [rows] = await pool.query(
       `SELECT t.id, t.project_id AS projectId, t.name, t.total_floors AS totalFloors,
-              t.description, t.sort_order AS sortOrder,
+              t.description, t.sort_order AS sortOrder, t.meta,
               (SELECT COUNT(*) FROM units u WHERE u.tower_id = t.id) AS unitCount
        FROM project_towers t
        WHERE t.project_id = ?
        ORDER BY t.sort_order ASC, t.id ASC`,
       [projectId],
     );
-    return rows;
+    return rows.map(r => ({ ...r, meta: parseMeta(r.meta) }));
   },
 
   async createTower(projectId, d) {
+    await this.ensureTowerMeta();
     const [r] = await pool.query(
-      `INSERT INTO project_towers (project_id, name, total_floors, description, sort_order)
-       VALUES (?, ?, ?, ?, ?)`,
-      [projectId, d.name, d.totalFloors || null, d.description || null, d.sortOrder || 0],
+      `INSERT INTO project_towers (project_id, name, total_floors, description, sort_order, meta)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [projectId, d.name, d.totalFloors || null, d.description || null, d.sortOrder || 0, d.meta ? JSON.stringify(d.meta) : null],
     );
     return { id: r.insertId };
   },
 
   async updateTower(id, d) {
+    await this.ensureTowerMeta();
     const [r] = await pool.query(
-      `UPDATE project_towers SET name = ?, total_floors = ?, description = ?, sort_order = ? WHERE id = ?`,
-      [d.name, d.totalFloors || null, d.description || null, d.sortOrder || 0, id],
+      `UPDATE project_towers SET name = ?, total_floors = ?, description = ?, sort_order = ?, meta = ? WHERE id = ?`,
+      [d.name, d.totalFloors || null, d.description || null, d.sortOrder || 0, d.meta ? JSON.stringify(d.meta) : null, id],
     );
     return r.affectedRows > 0;
   },

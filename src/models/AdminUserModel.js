@@ -1,4 +1,9 @@
 const { pool } = require('../config/db');
+const { ensureColumns } = require('../utils/ensureColumns');
+const ensurePropCols = () => ensureColumns('user_properties', {
+  area_value: 'DECIMAL(12,2) NULL',
+  area_unit: 'VARCHAR(20) NULL',
+});
 
 // Pick a resident's property unit/tower from their linked booking (primary first).
 const UNIT_SUBQ = `
@@ -88,6 +93,7 @@ const AdminUserModel = {
 
   // Create an admin-managed resident: core user row + self-address + properties.
   async create(d) {
+    await ensurePropCols();
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
@@ -111,13 +117,13 @@ const AdminUserModel = {
           `INSERT INTO user_properties
             (user_id, label, project_name, tower, flat_no, floor, area_sqft, property_type,
              address_line, city, state, pincode, notes,
-             work_status, work_target_date, work_percent, floors_total, floors_done)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             work_status, work_target_date, work_percent, floors_total, floors_done, area_value, area_unit)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [id, p.label || null, p.projectName || null, p.tower || null, p.flatNo || null,
            p.floor || null, p.areaSqft || null, p.propertyType || null, p.addressLine || null,
            p.city || null, p.state || null, p.pincode || null, p.notes || null,
            p.workStatus || 'expected', p.workTargetDate || null, p.workPercent ?? 0,
-           p.floorsTotal ?? null, p.floorsDone ?? null],
+           p.floorsTotal ?? null, p.floorsDone ?? null, p.areaValue ?? null, p.areaUnit || null],
         );
       }
 
@@ -162,12 +168,14 @@ const AdminUserModel = {
 
   // ---------- Properties ----------
   async listProperties(userId) {
+    await ensurePropCols();
     const [rows] = await pool.query(
       `SELECT id, label, project_name AS projectName, tower, flat_no AS flatNo, floor,
               area_sqft AS areaSqft, property_type AS propertyType, address_line AS addressLine,
               city, state, pincode, notes,
               work_status AS workStatus, work_target_date AS workTargetDate,
               work_percent AS workPercent, floors_total AS floorsTotal, floors_done AS floorsDone,
+              area_value AS areaValue, area_unit AS areaUnit,
               created_at AS createdAt
        FROM user_properties WHERE user_id = ? ORDER BY id ASC`,
       [userId],
@@ -176,34 +184,37 @@ const AdminUserModel = {
   },
 
   async addProperty(userId, p) {
+    await ensurePropCols();
     const [r] = await pool.query(
       `INSERT INTO user_properties
         (user_id, label, project_name, tower, flat_no, floor, area_sqft, property_type,
          address_line, city, state, pincode, notes,
-         work_status, work_target_date, work_percent, floors_total, floors_done)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         work_status, work_target_date, work_percent, floors_total, floors_done, area_value, area_unit)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [userId, p.label || null, p.projectName || null, p.tower || null, p.flatNo || null,
        p.floor || null, p.areaSqft || null, p.propertyType || null, p.addressLine || null,
        p.city || null, p.state || null, p.pincode || null, p.notes || null,
        p.workStatus || 'expected', p.workTargetDate || null, p.workPercent ?? 0,
-       p.floorsTotal ?? null, p.floorsDone ?? null],
+       p.floorsTotal ?? null, p.floorsDone ?? null, p.areaValue ?? null, p.areaUnit || null],
     );
     return r.insertId;
   },
 
   async updateProperty(userId, propertyId, p) {
+    await ensurePropCols();
     const [r] = await pool.query(
       `UPDATE user_properties SET
          label = ?, project_name = ?, tower = ?, flat_no = ?, floor = ?, area_sqft = ?,
          property_type = ?, address_line = ?, city = ?, state = ?, pincode = ?, notes = ?,
          work_status = COALESCE(?, work_status), work_target_date = ?,
-         work_percent = COALESCE(?, work_percent), floors_total = ?, floors_done = ?
+         work_percent = COALESCE(?, work_percent), floors_total = ?, floors_done = ?,
+         area_value = ?, area_unit = ?
        WHERE id = ? AND user_id = ?`,
       [p.label || null, p.projectName || null, p.tower || null, p.flatNo || null, p.floor || null,
        p.areaSqft || null, p.propertyType || null, p.addressLine || null, p.city || null,
        p.state || null, p.pincode || null, p.notes || null,
        p.workStatus ?? null, p.workTargetDate || null, p.workPercent ?? null,
-       p.floorsTotal ?? null, p.floorsDone ?? null, propertyId, userId],
+       p.floorsTotal ?? null, p.floorsDone ?? null, p.areaValue ?? null, p.areaUnit || null, propertyId, userId],
     );
     return r.affectedRows > 0;
   },

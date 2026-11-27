@@ -18,6 +18,9 @@ const propertySchema = Joi.object({
   flatNo: Joi.string().allow('', null).max(40),
   floor: Joi.string().allow('', null).max(20),
   areaSqft: Joi.number().positive().allow(null),
+  // What the buyer was quoted in (e.g. 150 gaj); areaSqft is the sq.ft equivalent.
+  areaValue: Joi.number().positive().allow(null),
+  areaUnit: Joi.string().allow('', null).max(20),
   propertyType: Joi.string().allow('', null).max(40),
   addressLine: Joi.string().allow('', null).max(250),
   city: Joi.string().allow('', null).max(80),

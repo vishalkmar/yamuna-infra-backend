@@ -29,6 +29,8 @@ const towerBody = Joi.object({
   totalFloors: Joi.number().integer().min(0).allow(null),
   description: Joi.string().max(400).allow('', null),
   sortOrder: Joi.number().integer().default(0),
+  // Building details (free-form key/values shown to sales & used in forms).
+  meta: Joi.object().unknown(true).allow(null),
 });
 
 const unitBody = Joi.object({
@@ -56,6 +58,10 @@ const bulkBody = Joi.object({
 
 // ----- Projects -----
 router.get('/', requireAdmin(), ctrl.listProjects);
+// Projects + towers for the resident "Add property" dropdowns (before /:id).
+router.get('/options', requireAdmin(), async (req, res, next) => {
+  try { res.json({ success: true, message: 'OK', data: await require('../../models/AdminProjectModel').options() }); } catch (e) { next(e); }
+});
 router.post('/', canWrite, validate({ body: projectBody }), ctrl.createProject);
 router.get('/:id', requireAdmin(), ctrl.getProject);
 router.put('/:id', canWrite, validate({ body: projectBody }), ctrl.updateProject);
