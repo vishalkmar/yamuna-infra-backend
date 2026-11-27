@@ -46,6 +46,17 @@ const ServiceModel = {
        ORDER BY p.featured DESC, p.sort_order ASC, p.rating DESC, p.id ASC`,
       params,
     );
+    // Embed each provider's active offerings (services + rates) — the app's
+    // provider screen reads provider.offerings directly.
+    if (rows.length) {
+      const [offs] = await pool.query(
+        `SELECT id, provider_id AS providerId, name, description, price, unit, image_url AS imageUrl
+         FROM provider_offerings WHERE is_active = 1 AND provider_id IN (?)
+         ORDER BY sort_order ASC, id ASC`,
+        [rows.map(r => r.id)],
+      );
+      for (const r of rows) r.offerings = offs.filter(o => o.providerId === r.id).map(({ providerId, ...o }) => ({ ...o, price: Number(o.price) }));
+    }
     return rows;
   },
 
