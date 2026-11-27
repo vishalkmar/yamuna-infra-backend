@@ -71,9 +71,10 @@ const MealModel = {
   // ---------- Food app (Module A5) — resident-facing reads + order ----------
   async listFoodCategories() {
     const [rows] = await pool.query(
-      `SELECT id, code, name, icon, image_url AS imageUrl
-       FROM food_categories WHERE is_active = 1
-       ORDER BY sort_order ASC, id ASC`,
+      `SELECT c.id, c.code, c.name, c.icon, c.image_url AS imageUrl,
+              (SELECT COUNT(*) FROM food_items i WHERE i.category_id = c.id AND i.is_active = 1) AS itemCount
+       FROM food_categories c WHERE c.is_active = 1
+       ORDER BY c.sort_order ASC, c.id ASC`,
     );
     return rows;
   },
