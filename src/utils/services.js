@@ -1,6 +1,6 @@
 // Pure helpers for Home Services (cleaning / cook / housekeeping / attendant).
 
-const SERVICE_TYPES = ['cleaning', 'cook', 'housekeeping', 'attendant'];
+const SERVICE_TYPES = ['cleaning', 'cook', 'housekeeping', 'attendant', 'maintenance'];
 const FREQUENCIES = ['one_time', 'daily', 'weekly', 'monthly'];
 const GENDER_PREFS = ['male', 'female', 'any'];
 

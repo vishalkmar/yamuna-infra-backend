@@ -29,10 +29,6 @@ router.get('/', requireAdmin(), ctrl.getSettings);
 router.put('/', canWrite, validate({ body: Joi.object().pattern(Joi.string(), Joi.string().allow('', null)) }), ctrl.updateSettings);
 
 // ----- Daily content -----
-router.get('/daily-content', requireAdmin(), ctrl.listDaily);
-router.post('/daily-content', canWrite, validate({ body: dailyBody }), ctrl.createDaily);
-router.put('/daily-content/:id', canWrite, validate({ body: dailyBody }), ctrl.updateDaily);
-router.delete('/daily-content/:id', canWrite, ctrl.deleteDaily);
 
 // ----- Reminder categories -----
 router.get('/reminder-categories', requireAdmin(), ctrl.listReminderCats);

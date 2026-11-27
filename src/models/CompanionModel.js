@@ -20,26 +20,6 @@ function reminderRow(rm) {
 
 const CompanionModel = {
   // ---- Wellness check-ins ----
-  async addCheckin(c) {
-    const [r] = await pool.query(
-      `INSERT INTO companion_checkins (user_id, mood_score, health_note, activities, pain_level)
-       VALUES (?, ?, ?, ?, ?)`,
-      [c.userId, c.moodScore, c.healthNote || null, (c.activities || []).join(',') || null, c.painLevel ?? null],
-    );
-    return { id: r.insertId };
-  },
-
-  async listCheckins(userId, limit = 14) {
-    const [rows] = await pool.query(
-      `SELECT id, mood_score AS moodScore, health_note AS healthNote, activities,
-              pain_level AS painLevel, created_at AS createdAt
-       FROM companion_checkins WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`,
-      [userId, limit],
-    );
-    return rows.map(r => ({ ...r, activities: r.activities ? r.activities.split(',') : [] }));
-  },
-
-  // ---- Medication reminders ----
   async addReminder(rm) {
     await ensureReminderCols();
     const x = reminderRow(rm);
@@ -99,23 +79,26 @@ const CompanionModel = {
   },
 
   // ---- AI chat ----
-  async addMessage(userId, role, content) {
+  async addMessage(userId, role, content, cards) {
+    await ensureColumns('ai_messages', { cards: 'MEDIUMTEXT NULL' });
     const [r] = await pool.query(
-      `INSERT INTO ai_messages (user_id, role, content) VALUES (?, ?, ?)`,
+      `INSERT INTO ai_messages (user_id, role, content, cards) VALUES (?, ?, ?, ?)`,
       // Column is VARCHAR(1000); a long LLM reply must not fail the whole chat
       // request after the answer was already generated.
-      [userId, role, String(content ?? '').slice(0, 1000)],
+      [userId, role, String(content ?? '').slice(0, 1000), cards && cards.length ? JSON.stringify(cards) : null],
     );
     return r.insertId;
   },
 
   async listMessages(userId, limit = 50) {
+    await ensureColumns('ai_messages', { cards: 'MEDIUMTEXT NULL' });
+    // latest N messages, oldest first
     const [rows] = await pool.query(
-      `SELECT id, role, content, created_at AS createdAt
-       FROM ai_messages WHERE user_id = ? ORDER BY id ASC LIMIT ?`,
+      `SELECT * FROM (SELECT id, role, content, cards, created_at AS createdAt
+         FROM ai_messages WHERE user_id = ? ORDER BY id DESC LIMIT ?) x ORDER BY id ASC`,
       [userId, limit],
     );
-    return rows;
+    return rows.map(r => { let c = null; try { c = r.cards ? JSON.parse(r.cards) : null; } catch (_) { c = null; } return { ...r, cards: c }; });
   },
 };
 

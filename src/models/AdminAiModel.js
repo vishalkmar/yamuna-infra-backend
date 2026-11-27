@@ -185,14 +185,18 @@ const AdminAiModel = {
     const prevUser = [...history].reverse().find(m => m.role === 'user' && m.content !== question);
     const retrievalQuery = question.split(/\s+/).length < 6 && prevUser ? `${prevUser.content} ${question}` : question;
 
-    const [ctx, instructions, live, personal] = await Promise.all([
+    const skills = require('../services/assistantSkills');
+    const [ctx, instructions, live, personal, skill] = await Promise.all([
       this.retrieve(retrievalQuery, 5),
       this.getInstructions(),
       tools.gather(retrievalQuery), // live GET-API data matching the query
       opts.userId && residentCtx.wantsPersonal(retrievalQuery)
         ? residentCtx.build(opts.userId).catch(() => '')
         : Promise.resolve(''),
+      // the resident's own data as in-chat cards + app how-to steps
+      opts.userId ? skills.run(opts.userId, question).catch(() => null) : Promise.resolve(null),
     ]);
+    const cards = skill ? skill.cards : [];
     const contextText = ctx.map((c, i) => `[${i + 1}] (${c.sourceTitle}) ${c.text}`).join('\n');
     const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
 
@@ -218,10 +222,14 @@ const AdminAiModel = {
       '- Temple timings change by season and on festivals — mention that when giving timings that are not from LIVE DATA.',
       '- Only discuss the signed-in resident\'s own account data; never reveal anything about other residents.',
       '- When useful, end with the next step in the app (e.g. "Payments tab → Pay now", "Transport → Book cab").',
+      '- The user may write casually, with slang or spelling mistakes ("bhai meri kist kab h", "docter chaiye") — understand the meaning.',
+      '- CARDS: the app shows rich cards (tables, lists, Download / Book / Open buttons) BELOW your reply for the data in RESIDENT DATA SHOWN AS CARDS. So give a short, friendly summary of the key numbers (1-3 sentences) and say the details/buttons are below — do NOT repeat whole tables.',
+      '- For "how / where" questions use APP GUIDE steps exactly (screen names as written), as short numbered steps translated into the user\'s language.',
+      '- If the user wants to book something and options are shown as cards, tell them to tap "Book" on the card below — it opens right in the chat.',
     ].join('\n');
 
     // Models drift to Devanagari for any Hindi; pin the reply script explicitly.
-    const romanHindi = /\b(hai|hain|kya|kab|kaise|kaisa|kaisi|kitna|kitni|kitne|kahan|kaha|meri|mera|mere|mujhe|aur|nahi|nhi|kar|karo|krna|chahiye|batao|bataiye|ji|ka|ki|ke|ko|se|me|mein|wala|wali|abhi|aaj|kal)\b/i;
+    const romanHindi = /\b(hai|hain|kya|kab|kaise|kaisa|kaisi|kitna|kitni|kitne|kahan|kaha|meri|mera|mere|mujhe|aur|nahi|nhi|kar|karo|krna|chahiye|batao|bataiye|ji|ka|ki|ke|ko|se|me|mein|wala|wali|abhi|aaj|kal|bhai|bhaiya|yaar|yr|kidhar|kidar|chaiye|chahie|krdo|kardo|bta|bata|btao|muje|mko|mujko|apna|apni|dikhao|dikha|bolo|h)\b/i;
     const lang = /[ऀ-ॿ]/.test(question)
       ? 'The user wrote in Hindi (Devanagari). Reply in Hindi using Devanagari script.'
       : romanHindi.test(question)
@@ -239,6 +247,7 @@ const AdminAiModel = {
       instructions ? `ADMIN INSTRUCTIONS (always follow):\n${instructions}` : '',
       live.text ? `LIVE DATA (real-time from the app):\n${live.text}` : '',
       personal ? `RESIDENT DATA (the signed-in resident's own records):\n${personal}` : '',
+      skill && skill.context ? skill.context : '',
       `KNOWLEDGE:\n${contextText || '(none)'}`,
     ].filter(Boolean).join('\n\n');
 
@@ -262,7 +271,14 @@ const AdminAiModel = {
     const sources = [...ctx.map(c => c.sourceTitle), ...live.used.map(u => `live:${u}`), ...(personal ? ['resident:own-data'] : [])];
     if (llm) {
       const mode = ['rag', live.used.length && 'live', personal && 'resident'].filter(Boolean).join('+');
-      return { answer: llm.text, sources, mode, model: llm.model, ms: llm.ms, ...meta };
+      return { answer: llm.text, sources, mode, model: llm.model, ms: llm.ms, cards, ...meta };
+    }
+    // LLM down but we have the resident's data → the cards carry the answer.
+    if (cards.length) {
+      const hi = /[ऀ-ॿ]/.test(question);
+      const hinglish = romanHindi.test(question);
+      const answer = hi ? 'आपकी जानकारी नीचे दी गई है 👇' : hinglish ? 'Aapki jaankari neeche di gayi hai 👇' : 'Here are your details 👇';
+      return { answer, sources, mode: 'cards', model: null, ms: null, cards, ...meta };
     }
     // Fallback: stitch the most relevant chunk(s) into a simple reply.
     if (ctx.length) {

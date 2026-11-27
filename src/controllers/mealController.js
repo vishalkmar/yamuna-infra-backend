@@ -44,6 +44,12 @@ exports.foodOrders = asyncHandler(async (req, res) => {
 exports.placeFoodOrder = asyncHandler(async (req, res) => {
   const { items, deliveryNote } = req.body;
   const order = await MealModel.placeFoodOrder(req.user.sub, items, deliveryNote);
+  // Tie the payment to this order so "My bookings" shows it as paid.
+  if (req.body.paymentOrderId && order && order.id) {
+    const { pool } = require('../config/db');
+    await pool.query("UPDATE quick_orders SET ref_id = ?, kind = 'food' WHERE order_id = ? AND user_id = ?",
+      [String(order.id), req.body.paymentOrderId, req.user.sub]).catch(() => {});
+  }
   return success(res, order, 'Order placed', 201);
 });
 

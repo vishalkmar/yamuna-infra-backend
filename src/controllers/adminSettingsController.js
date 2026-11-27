@@ -7,19 +7,6 @@ const M = require('../models/AdminSettingsModel');
 exports.getSettings = asyncHandler(async (req, res) => success(res, await M.getAll()));
 exports.updateSettings = asyncHandler(async (req, res) => success(res, await M.setMany(req.body), 'Settings saved'));
 
-// ---------- Daily content ----------
-exports.listDaily = asyncHandler(async (req, res) => success(res, await M.listDaily()));
-exports.createDaily = asyncHandler(async (req, res) => success(res, await M.createDaily(req.body), 'Content added', 201));
-exports.updateDaily = asyncHandler(async (req, res) => {
-  const ok = await M.updateDaily(req.params.id, req.body);
-  if (!ok) throw new AppError('Content not found', 404);
-  return success(res, { id: Number(req.params.id) }, 'Content updated');
-});
-exports.deleteDaily = asyncHandler(async (req, res) => {
-  const ok = await M.deleteDaily(req.params.id);
-  if (!ok) throw new AppError('Content not found', 404);
-  return success(res, null, 'Content deleted');
-});
 
 // ---------- Reminder categories ----------
 exports.listReminderCats = asyncHandler(async (req, res) => success(res, await M.listReminderCategories()));

@@ -21,7 +21,8 @@ router.post(
         qty: Joi.number().integer().min(1).max(50).default(1),
       })).min(1).required(),
       deliveryNote: Joi.string().max(150).allow('', null),
-    }),
+      paymentOrderId: Joi.string().max(80).allow('', null),
+    }).unknown(true),
   }),
   mealController.placeFoodOrder,
 );

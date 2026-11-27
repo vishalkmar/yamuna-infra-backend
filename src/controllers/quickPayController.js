@@ -47,7 +47,7 @@ exports.initiate = asyncHandler(async (req, res) => {
   } catch (e) {
     throw new AppError(`Cashfree order failed: ${e.message}`, 502);
   }
-  await events.recordQuickOrder({ orderId, userId: req.user.sub, purpose, refId, amount, remarks, items: req.body.items });
+  await events.recordQuickOrder({ orderId, userId: req.user.sub, purpose, refId, amount, remarks, items: req.body.items, kind: req.body.kind || (purpose === 'service' ? null : purpose) });
   return success(res, {
     orderId,
     paymentSessionId: order.paymentSessionId,

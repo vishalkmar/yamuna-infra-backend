@@ -135,3 +135,68 @@ exports.verify = asyncHandler(async (req, res) => {
 });
 
 module.exports = exports;
+
+// GET /api/payment-plan/property/:propertyId/transactions
+// Every online payment attempt for this property's installments (paid,
+// pending, failed / expired) — kept separate from service-booking payments.
+// Attempts stuck in "pending" for a few minutes are re-checked with Cashfree.
+exports.transactions = asyncHandler(async (req, res) => {
+  await assertOwner(req, req.params.propertyId);
+  const { pool } = require('../config/db');
+  const load = async () => {
+    const [rows] = await pool.query(
+      `SELECT o.order_id AS orderId, o.installment_id AS installmentId, o.amount, o.status, o.paid_at AS paidAt,
+              o.created_at AS createdAt, i.label, i.seq, i.due_date AS dueDate, i.is_paid AS installmentPaid,
+              i.txn_id AS txnId, i.method
+       FROM property_payment_orders o LEFT JOIN property_installments i ON i.id = o.installment_id
+       WHERE o.property_id = ? AND o.user_id = ?
+       ORDER BY o.created_at DESC, o.id DESC LIMIT 300`,
+      [req.params.propertyId, req.user.sub],
+    );
+    return rows;
+  };
+  let rows = await load();
+
+  // settle a few stale "created" attempts (closed checkout, failed bank…)
+  const stale = rows.filter(r => r.status === 'created' && Date.now() - new Date(String(r.createdAt).replace(' ', 'T')).getTime() > 3 * 60 * 1000).slice(0, 5);
+  if (stale.length && config.cashfree.appId) {
+    for (const r of stale) {
+      try {
+        const raw = await cashfree.fetchOrder(r.orderId);
+        const st = cashfree.mapOrderStatus(raw?.order_status);
+        if (st === 'paid' && r.installmentId) {
+          const inst = await PaymentPlanModel.getInstallmentById(r.installmentId);
+          await PaymentPlanModel.setOrderStatus(r.orderId, 'paid');
+          if (inst && !inst.is_paid) {
+            await PaymentPlanModel.markPaid(r.installmentId, { method: 'Cashfree', source: 'online', txnId: r.orderId, recordedBy: 'app', amount: Number(r.amount) });
+            events.installmentPaid(r.installmentId, { source: 'online', actor: 'app' });
+          }
+        } else if (st !== 'created') {
+          await PaymentPlanModel.setOrderStatus(r.orderId, st);
+        } else if (raw?.order_expiry_time && new Date(raw.order_expiry_time) < new Date()) {
+          await PaymentPlanModel.setOrderStatus(r.orderId, 'cancelled');
+        }
+      } catch (_) { /* leave as is */ }
+    }
+    rows = await load();
+  }
+
+  return success(res, rows.map(r => ({
+    ...r, amount: Number(r.amount),
+    // receipt only for the attempt that actually paid the installment
+    receiptUrl: r.status === 'paid' && r.installmentId && r.txnId === r.orderId
+      ? `/api/payment-plan/installment/${r.installmentId}/receipt.pdf` : null,
+  })));
+});
+
+// GET /api/payment-plan/installment/:installmentId/receipt.pdf — receipt PDF
+exports.receipt = asyncHandler(async (req, res) => {
+  const inst = await PaymentPlanModel.getInstallmentById(req.params.installmentId);
+  if (!inst) throw new AppError('Receipt not found', 404);
+  await assertOwner(req, inst.property_id);
+  const built = await events.buildInstallmentReceipt(inst.id);
+  if (!built) throw new AppError('This installment is not paid yet', 404);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="Receipt-${built.receiptNo}.pdf"`);
+  return res.end(built.file);
+});

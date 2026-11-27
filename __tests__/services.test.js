@@ -9,7 +9,7 @@ const NOW = new Date('2026-06-10T08:00:00Z');
 
 describe('services constants', () => {
   it('exposes blueprint service types / frequencies / time slots / gender prefs', () => {
-    expect(SERVICE_TYPES).toEqual(['cleaning', 'cook', 'housekeeping', 'attendant']);
+    expect(SERVICE_TYPES).toEqual(['cleaning', 'cook', 'housekeeping', 'attendant', 'maintenance']);
     expect(FREQUENCIES).toEqual(['one_time', 'daily', 'weekly', 'monthly']);
     expect(TIME_SLOTS).toEqual(['morning', 'afternoon', 'evening']);
     expect(GENDER_PREFS).toEqual(['male', 'female', 'any']);

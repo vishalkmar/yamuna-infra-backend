@@ -17,6 +17,8 @@ router.get('/my', requireAuth, ctrl.myProperties);
 router.get('/property/:propertyId/schedule', requireAuth, ctrl.schedule);
 router.get('/property/:propertyId/history', requireAuth, ctrl.history);
 router.get('/property/:propertyId/ledger', requireAuth, ctrl.ledger);
+router.get('/property/:propertyId/transactions', requireAuth, ctrl.transactions); // online payment attempts
+router.get('/installment/:installmentId/receipt.pdf', authHeaderOrQuery, ctrl.receipt);
 router.get('/property/:propertyId/statement.pdf', authHeaderOrQuery, ctrl.statement);
 
 router.post('/installment/:installmentId/initiate', requireAuth, ctrl.initiate);

@@ -6,7 +6,7 @@ const rewardsController = require('../controllers/rewardsController');
 const companionController = require('../controllers/companionController');
 const wellnessController = require('../controllers/wellnessController');
 const { RELATIONSHIPS } = require('../utils/rewards');
-const { ACTIVITIES, TIME_RX } = require('../utils/companion');
+const { TIME_RX } = require('../utils/companion');
 
 const TIME = /^\d{2}:\d{2}$/;
 
@@ -39,19 +39,6 @@ investments.get('/list', rewardsController.projects);
 // ---- /companion ----
 const companion = express.Router();
 companion.use(requireAuth);
-companion.get('/checkins', companionController.checkins);
-companion.post(
-  '/checkin',
-  validate({
-    body: Joi.object({
-      moodScore:  Joi.number().integer().min(1).max(5).required(),
-      healthNote: Joi.string().max(200).allow('', null),
-      activities: Joi.array().items(Joi.string().valid(...ACTIVITIES)),
-      painLevel:  Joi.number().integer().min(0).max(10).allow(null),
-    }),
-  }),
-  companionController.checkin,
-);
 companion.get('/reminders', companionController.reminders);
 companion.post(
   '/reminders',
@@ -106,7 +93,6 @@ ai.post('/chat', validate({ body: Joi.object({ message: Joi.string().min(1).max(
 // ---- /spiritual ----
 const spiritual = express.Router();
 spiritual.use(requireAuth);
-spiritual.get('/daily-content', companionController.dailyContent);
 spiritual.get('/services', wellnessController.spiritualServices); // A8 — puja/seva catalog
 
 module.exports = { rewards, investments, companion, ai, spiritual };

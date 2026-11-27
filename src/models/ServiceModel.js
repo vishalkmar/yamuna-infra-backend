@@ -25,6 +25,7 @@ const ServiceModel = {
   },
 
   async listProviders({ categoryCode, genderPref } = {}) {
+    if (categoryCode === 'maintenance') await require('../services/maintenanceCatalog').ensureMaintenanceCatalog();
     const where = ['p.active = 1'];
     const params = [];
     if (categoryCode) {
@@ -61,6 +62,7 @@ const ServiceModel = {
   },
 
   async book(b) {
+    if (b.categoryCode === 'maintenance') await require('../services/maintenanceCatalog').ensureMaintenanceCatalog();
     const [c] = await pool.query(`SELECT id FROM service_categories WHERE code = ? LIMIT 1`, [b.categoryCode]);
     const categoryId = c[0]?.id;
     if (!categoryId) return null;

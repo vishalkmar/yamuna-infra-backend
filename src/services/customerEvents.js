@@ -55,11 +55,14 @@ async function accountCreated(userId, { actor = 'admin', resend = false } = {}) 
 }
 
 // ------------------------------------------------------------- installment paid
-async function installmentPaid(installmentId, { source = 'online', actor } = {}) {
+// Receipt data + PDF for one paid installment (used for the email and for
+// on-demand downloads in the app).
+async function buildInstallmentReceipt(installmentId, source) {
   const inst = await PaymentPlanModel.getInstallmentById(installmentId);
-  if (!inst || !inst.is_paid) return { skipped: 'not_paid' };
+  if (!inst || !inst.is_paid) return null;
+  if (!source) source = inst.source === 'online' ? 'online' : 'cash';
   const ctx = await PaymentPlanModel.getContext(inst.property_id);
-  if (!ctx) return { skipped: 'no_property' };
+  if (!ctx) return null;
   const summary = await PaymentPlanModel.getSummary(inst.property_id);
   const paid = Number(inst.paid_amount ?? inst.amount);
   const online = source === 'online';
@@ -93,6 +96,13 @@ async function installmentPaid(installmentId, { source = 'online', actor } = {})
     property: ctx, items, payment, balance,
   };
   const file = await pdf.receiptPdfBuffer(r);
+  return { inst, ctx, summary, paid, online, cf, receiptNo, r, file };
+}
+
+async function installmentPaid(installmentId, { source = 'online', actor } = {}) {
+  const built = await buildInstallmentReceipt(installmentId, source);
+  if (!built) return { skipped: 'not_paid' };
+  const { inst, ctx, summary, paid, online, cf, receiptNo, r, file } = built;
   return hub.dispatch({
     userId: ctx.userId, event: 'payment_received',
     // Online: one receipt per Cashfree order (verify + webhook may both fire).
@@ -186,12 +196,13 @@ function ensureQuickOrders() {
   }
   return qoReady;
 }
-async function recordQuickOrder({ orderId, userId, purpose, refId, amount, remarks, items }) {
+async function recordQuickOrder({ orderId, userId, purpose, refId, amount, remarks, items, kind }) {
   try {
     await ensureQuickOrders();
+    await require('../utils/ensureColumns').ensureColumns('quick_orders', { kind: 'VARCHAR(20) NULL' });
     await pool.query(
-      'INSERT INTO quick_orders (order_id, user_id, purpose, ref_id, amount, remarks, items) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [orderId, userId, purpose, refId != null ? String(refId) : null, amount, remarks ? String(remarks).slice(0, 250) : null,
+      'INSERT INTO quick_orders (order_id, user_id, purpose, kind, ref_id, amount, remarks, items) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [orderId, userId, purpose, kind || null, refId != null ? String(refId) : null, amount, remarks ? String(remarks).slice(0, 250) : null,
        Array.isArray(items) && items.length ? JSON.stringify(items.slice(0, 50)) : null],
     );
   } catch (e) { console.warn('[events] recordQuickOrder', e.message); }
@@ -385,6 +396,7 @@ module.exports = {
   siteUpdate: safe(siteUpdate),
   constructionUpdate: safe(constructionUpdate),
   reminderSet: safe(reminderSet),
+  buildInstallmentReceipt,
   runDueReminders,
   startScheduler,
   recordQuickOrder,

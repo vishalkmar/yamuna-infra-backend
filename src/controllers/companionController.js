@@ -2,24 +2,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const { success } = require('../utils/response');
 const AppError = require('../utils/AppError');
 const CompanionModel = require('../models/CompanionModel');
-const { validateCheckin, normalizeActivities, dailyContent, aiReply } = require('../utils/companion');
-
-// POST /api/companion/checkin
-exports.checkin = asyncHandler(async (req, res) => {
-  const { moodScore, healthNote, activities, painLevel } = req.body;
-  const v = validateCheckin({ moodScore, painLevel });
-  if (!v.ok) throw new AppError(v.reason, 400);
-
-  const c = await CompanionModel.addCheckin({
-    userId: req.user.sub, moodScore, healthNote, activities: normalizeActivities(activities), painLevel,
-  });
-  return success(res, { id: c.id }, 'Daily check-in recorded. Family notified that you are doing well! 🙏', 201);
-});
-
-// GET /api/companion/checkins
-exports.checkins = asyncHandler(async (req, res) => {
-  return success(res, await CompanionModel.listCheckins(req.user.sub));
-});
+const { aiReply } = require('../utils/companion');
 
 // GET /api/companion/reminders
 exports.reminders = asyncHandler(async (req, res) => {
@@ -56,32 +39,18 @@ exports.chat = asyncHandler(async (req, res) => {
   await CompanionModel.addMessage(req.user.sub, 'user', message);
   const history = await CompanionModel.listMessages(req.user.sub);
   let reply;
+  let cards = [];
   try {
     // userId comes from the verified JWT only, so the bot can read this
     // resident's own payments/properties and nobody else's.
     const result = await AdminAiModel.answer(message, history, undefined, { userId: req.user.sub });
     reply = result.answer || aiReply(message);
+    cards = result.cards || [];
   } catch (e) {
     reply = aiReply(message);
   }
-  await CompanionModel.addMessage(req.user.sub, 'assistant', reply);
-  return success(res, { reply });
-});
-
-// GET /api/spiritual/daily-content
-// Prefer admin-managed daily_content (Module A18); fall back to the static set.
-exports.dailyContent = asyncHandler(async (req, res) => {
-  const { pool } = require('../config/db');
-  try {
-    const [rows] = await pool.query(
-      `SELECT kind, text, author FROM daily_content WHERE is_active = 1 ORDER BY RAND() LIMIT 1`,
-    );
-    if (rows[0]) {
-      const r = rows[0];
-      return success(res, { quote: r.text, author: r.author, kind: r.kind });
-    }
-  } catch (e) { /* table may not exist yet — fall through */ }
-  return success(res, dailyContent());
+  const id = await CompanionModel.addMessage(req.user.sub, 'assistant', reply, cards);
+  return success(res, { id, reply, cards });
 });
 
 // PUT /api/companion/reminders/:id — edit title / times / repeat
