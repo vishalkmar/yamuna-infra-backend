@@ -47,6 +47,9 @@ async function embed(texts, inputType = 'passage') {
         input_type: inputType,
         encoding_format: 'float',
         truncate: 'END',
+        // Matryoshka models (nemotron-3.5-embed) emit 2048 dims by default; ask
+        // for the Pinecone index's size so old and new vectors stay comparable.
+        ...(config.embeddings.sendDimensions ? { dimensions: config.embeddings.dim } : {}),
       },
       config.embeddings.timeoutMs,
     );
@@ -55,7 +58,13 @@ async function embed(texts, inputType = 'passage') {
       return null;
     }
     const data = await res.json();
-    return data.data.map(d => d.embedding);
+    const vecs = data.data.map(d => d.embedding);
+    if (vecs[0] && vecs[0].length !== config.embeddings.dim) {
+      // A dimension mismatch would make Pinecone reject every upsert/query.
+      console.warn(`[ai] embeddings ${config.embeddings.model} -> got ${vecs[0].length} dims, expected ${config.embeddings.dim}`);
+      return null;
+    }
+    return vecs;
   } catch (e) {
     console.warn(`[ai] embeddings ${config.embeddings.model} -> ${reason(e)}`);
     return null;
@@ -79,7 +88,11 @@ async function chatOnce(model, messages, temperature, maxTokens) {
     const data = await res.json();
     // Reasoning-style models put their thinking in `reasoning_content` and can
     // leave `content` empty — that is a miss, not an answer, so try the next model.
-    const text = data.choices?.[0]?.message?.content?.trim();
+    // Some also inline it as <think>…</think>; never show that to a resident.
+    const text = String(data.choices?.[0]?.message?.content || '')
+      .replace(/<think>[\s\S]*?<\/think>/gi, '')
+      .replace(/^[\s\S]*<\/think>/i, '')
+      .trim();
     if (!text) {
       console.warn(`[ai] chat ${model} -> empty content`);
       return null;
@@ -94,20 +107,64 @@ async function chatOnce(model, messages, temperature, maxTokens) {
 // Chat completion → assistant text (or null if every configured model failed).
 // Walks the primary model then each fallback, so one retired model on the
 // provider's side can't take the whole concierge down.
-async function chatComplete(messages, { temperature = 0.4, maxTokens = 500 } = {}) {
+async function chatComplete(messages, opts = {}) {
+  const r = await chatCompleteDetailed(messages, opts);
+  return r ? r.text : null;
+}
+
+// Same as chatComplete but also reports which model answered and how long the
+// whole chain took — shown in the admin test console.
+//
+// Hedged, not sequential: the primary starts at once; if it hasn't answered
+// within `hedgeMs` (or fails), the next model starts in parallel, and so on.
+// The first non-empty answer wins. A slow or retired free-tier model therefore
+// costs ~hedgeMs instead of a full timeout, which keeps the resident's chat
+// under the app's request timeout. Reasoning models get a bigger token cap
+// because their hidden thinking counts against max_tokens.
+async function chatCompleteDetailed(messages, { temperature = 0.4, maxTokens = 900 } = {}) {
   if (!llmReady()) return null;
   const chain = [config.llm.model, ...config.llm.fallbackModels].filter(
     (m, i, a) => m && a.indexOf(m) === i,
   );
-  for (const model of chain) {
-    const text = await chatOnce(model, messages, temperature, maxTokens);
-    if (text) {
-      if (model !== config.llm.model) console.warn(`[ai] chat served by fallback model ${model}`);
-      return text;
-    }
-  }
-  console.warn(`[ai] chat: all models failed (${chain.join(', ')})`);
-  return null;
+  const t0 = Date.now();
+  const hedgeMs = config.llm.hedgeMs;
+  const tried = [];
+
+  return new Promise(resolve => {
+    let next = 0;
+    let pending = 0;
+    let done = false;
+    let timer = null;
+    const finish = (val) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (!val) console.warn(`[ai] chat: all models failed (${tried.join(', ')})`);
+      resolve(val);
+    };
+    const launch = () => {
+      if (done || next >= chain.length) return;
+      const model = chain[next++];
+      tried.push(model);
+      pending++;
+      const cap = /lightning|reason|think|r1/i.test(model) ? Math.max(maxTokens, 2500) : maxTokens;
+      chatOnce(model, messages, temperature, cap).then(text => {
+        pending--;
+        if (text) {
+          if (!done && model !== config.llm.model) console.warn(`[ai] chat served by fallback model ${model}`);
+          return finish({ text, model, ms: Date.now() - t0, tried: [...tried] });
+        }
+        // This model failed outright — don't wait for the hedge timer.
+        if (next < chain.length) { clearTimeout(timer); launch(); }
+        else if (pending === 0) finish(null);
+      });
+      if (next < chain.length) {
+        clearTimeout(timer);
+        timer = setTimeout(launch, hedgeMs);
+      }
+    };
+    launch();
+  });
 }
 
 // Diagnostics for the admin console: does each leg of the AI stack actually
@@ -123,19 +180,21 @@ async function health() {
   const chain = [config.llm.model, ...config.llm.fallbackModels].filter(
     (m, i, a) => m && a.indexOf(m) === i,
   );
-  for (const model of chain) {
+  // Probe every model in parallel so the admin page answers in one timeout.
+  out.models = await Promise.all(chain.map(async model => {
     const t0 = Date.now();
+    // Generous cap: reasoning models spend tokens thinking before "PONG".
     const text = llmReady()
-      ? await chatOnce(model, [{ role: 'user', content: 'Reply with exactly: PONG' }], 0, 16)
+      ? await chatOnce(model, [{ role: 'user', content: 'Reply with exactly: PONG' }], 0, 1500)
       : null;
-    out.models.push({
+    return {
       model,
       primary: model === config.llm.model,
       ok: Boolean(text),
       ms: Date.now() - t0,
       sample: text ? text.slice(0, 80) : null,
-    });
-  }
+    };
+  }));
   const t0 = Date.now();
   const vec = await embed(['health check'], 'query');
   out.embeddings.ok = Boolean(vec);
@@ -151,19 +210,33 @@ function cosineSim(a, b) {
   return na && nb ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
 }
 
-// Split text into ~maxLen-char chunks on sentence boundaries.
-function chunkText(text, maxLen = 600) {
+// Split text into ~maxLen-char chunks on sentence boundaries (Hindi '।' too),
+// carrying the last sentence(s) into the next chunk (`overlap` chars) so a fact
+// that straddles a boundary is still retrievable as a whole. Over-long single
+// sentences (tables, CSV rows) are hard-split.
+function chunkText(text, maxLen = 800, overlap = 150) {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
   if (clean.length <= maxLen) return clean ? [clean] : [];
-  const sentences = clean.match(/[^.!?]+[.!?]*/g) || [clean];
+  const raw = clean.match(/[^.!?।]+[.!?।]*/g) || [clean];
+  const sentences = [];
+  for (const s of raw) {
+    if (s.length <= maxLen) { sentences.push(s); continue; }
+    for (let i = 0; i < s.length; i += maxLen) sentences.push(s.slice(i, i + maxLen));
+  }
   const chunks = [];
   let cur = '';
   for (const s of sentences) {
-    if ((cur + s).length > maxLen && cur) { chunks.push(cur.trim()); cur = ''; }
+    if ((cur + s).length > maxLen && cur) {
+      chunks.push(cur.trim());
+      // Seed the next chunk with the tail of this one.
+      const tail = cur.slice(-overlap);
+      const cut = tail.search(/[.!?।]\s/);
+      cur = cut >= 0 ? tail.slice(cut + 2) : '';
+    }
     cur += s;
   }
   if (cur.trim()) chunks.push(cur.trim());
   return chunks;
 }
 
-module.exports = { embed, chatComplete, cosineSim, chunkText, llmReady, embeddingsReady, health };
+module.exports = { embed, chatComplete, chatCompleteDetailed, cosineSim, chunkText, llmReady, embeddingsReady, health };

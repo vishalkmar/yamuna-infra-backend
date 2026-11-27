@@ -36,6 +36,20 @@ app.use(
   }),
 );
 
+// Durable resident documents stored in MySQL (see services/fileStore.js).
+app.get('/files/:token/:name?', async (req, res, next) => {
+  try {
+    const f = await require('./services/fileStore').get(req.params.token);
+    if (!f) return res.status(404).json({ success: false, message: 'File not found' });
+    res.setHeader('Content-Type', f.mime);
+    res.setHeader('Content-Length', f.size);
+    res.setHeader('Content-Disposition', `inline; filename="${f.filename}"`);
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    return res.end(f.data);
+  } catch (e) { return next(e); }
+});
+
 const generalLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 120,

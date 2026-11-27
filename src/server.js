@@ -6,6 +6,38 @@ const app = require('./app');
 const config = require('./config/env');
 const { ping } = require('./config/db');
 
+
+// ==================== KEEP-ALIVE HEALTH ROUTE ADDED - START ====================
+
+app.get('/api/health', async (req, res) => {
+  try {
+    await ping();
+
+    res.status(200).json({
+      success: true,
+      server: 'UP',
+      database: 'CONNECTED',
+      message: 'Yamuna Infra API is running',
+      uptime: Math.floor(process.uptime()),
+      timestamp: new Date().toISOString()
+    });
+
+  } catch (err) {
+    res.status(503).json({
+      success: false,
+      server: 'UP',
+      database: 'DISCONNECTED',
+      message: 'Server is running but database connection failed',
+      error: err.message,
+      uptime: Math.floor(process.uptime()),
+      timestamp: new Date().toISOString()
+    });
+  }
+});
+
+// ==================== KEEP-ALIVE HEALTH ROUTE ADDED - END ====================
+
+
 async function bootstrap() {
   try {
     await ping();
@@ -27,6 +59,7 @@ bootstrap();
 process.on('unhandledRejection', err => {
   console.error('[unhandledRejection]', err);
 });
+
 process.on('uncaughtException', err => {
   console.error('[uncaughtException]', err);
   process.exit(1);

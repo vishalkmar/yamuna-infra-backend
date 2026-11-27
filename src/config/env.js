@@ -101,21 +101,26 @@ module.exports = {
     provider: process.env.LLM_PROVIDER || 'mock',
     baseUrl: process.env.LLM_BASE_URL,
     apiKey: process.env.LLM_API_KEY,
-    model: process.env.LLM_MODEL,
+    model: process.env.LLM_MODEL || 'nvidia/nemotron-3-ultra-550b-a55b',
     // Tried in order when the primary model errors, times out, or answers with
     // nothing. Providers retire hosted models without notice — a chain keeps the
     // concierge answering instead of silently going dead.
     fallbackModels: (process.env.LLM_FALLBACK_MODELS
-      || 'meta/llama-3.1-8b-instruct,meta/llama-3.1-70b-instruct')
+      || 'stepfun-ai/step-5-preview,minimaxai/minimax-m3.1-flash,nvidia/nemotron-3.5-lightning-30b-a3b')
       .split(',').map(s => s.trim()).filter(Boolean),
-    timeoutMs: parseInt(process.env.LLM_TIMEOUT_MS || '12000', 10),
+    timeoutMs: parseInt(process.env.LLM_TIMEOUT_MS || '15000', 10),
+    // Start the next model in parallel if the current one hasn't answered by then.
+    hedgeMs: parseInt(process.env.LLM_HEDGE_MS || '6000', 10),
   },
   embeddings: {
     provider: process.env.EMBEDDINGS_PROVIDER || process.env.LLM_PROVIDER || 'mock',
     baseUrl: process.env.EMBEDDINGS_BASE_URL || process.env.LLM_BASE_URL,
     apiKey: process.env.EMBEDDINGS_API_KEY || process.env.LLM_API_KEY,
-    model: process.env.EMBEDDINGS_MODEL || 'nvidia/nv-embedqa-e5-v5',
-    dim: parseInt(process.env.EMBEDDINGS_DIM || '1024', 10), // nv-embedqa-e5-v5 = 1024
+    model: process.env.EMBEDDINGS_MODEL || 'nvidia/nemotron-3.5-embed-1b',
+    // Must equal the Pinecone index dimension (1024). nemotron-3.5-embed is a
+    // Matryoshka model, so we request exactly this many dims from it.
+    dim: parseInt(process.env.EMBEDDINGS_DIM || '1024', 10),
+    sendDimensions: (process.env.EMBEDDINGS_SEND_DIMENSIONS || 'true') !== 'false',
     timeoutMs: parseInt(process.env.EMBEDDINGS_TIMEOUT_MS || '20000', 10),
   },
 

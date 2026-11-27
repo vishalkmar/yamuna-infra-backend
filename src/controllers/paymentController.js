@@ -313,7 +313,9 @@ exports.sandboxCheckout = (req, res) => {
 // GET /payment/return — handles the WebView return URL Cashfree (or the
 // sandbox stub) redirects to. The mobile app intercepts this URL.
 exports.returnHandler = (req, res) => {
-  const { order_id: orderId, status } = req.query;
+  const { esc } = require('../services/checkoutPage');
+  const orderId = esc(req.query.order_id);
+  const status = esc(req.query.status);
   res.set('Content-Type', 'text/html');
   res.send(`<!doctype html><html><body style="font-family:system-ui;padding:24px;text-align:center;">
     <h3>Returning to app…</h3>

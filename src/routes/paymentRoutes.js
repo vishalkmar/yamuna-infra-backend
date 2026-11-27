@@ -15,11 +15,24 @@ const router = express.Router();
 router.post('/webhook', paymentController.webhook);
 router.get('/return',           paymentController.returnHandler);
 router.get('/sandbox-checkout', paymentController.sandboxCheckout);
+router.get('/checkout',         require('../services/checkoutPage').render); // Cashfree JS-SDK launcher for the app WebView
 
 // ---------------------------------------------------------------------------
 // AUTHENTICATED routes
 // ---------------------------------------------------------------------------
 router.use(requireAuth);
+
+// One-off payments for food orders, rides and home services.
+const quickPay = require('../controllers/quickPayController');
+router.post('/quick/initiate', validate({
+  body: Joi.object({
+    purpose: Joi.string().valid('food', 'ride', 'service', 'other').required(),
+    amount: Joi.number().min(1).max(200000),
+    refId: Joi.alternatives(Joi.number().integer(), Joi.string().max(40)).allow(null),
+    remarks: Joi.string().max(200).allow('', null),
+  }),
+}), quickPay.initiate);
+router.post('/quick/verify', validate({ body: Joi.object({ orderId: Joi.string().max(80).required() }) }), quickPay.verify);
 
 const bookingIdParam = Joi.object({ bookingId: Joi.string().required() });
 

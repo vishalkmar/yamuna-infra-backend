@@ -1,20 +1,19 @@
 const asyncHandler = require('../utils/asyncHandler');
 const { success } = require('../utils/response');
 const AppError = require('../utils/AppError');
-const config = require('../config/env');
+const fileStore = require('../services/fileStore');
 const UserDocumentModel = require('../models/UserDocumentModel');
 
 // POST /api/admin/documents/upload  (multipart: file, userId, [title], [kind])
-// Stores the file locally (served at /uploads/documents/<file>) AND creates the
-// resident's docket record in one step — pick a PDF and it's saved, no extra
-// form fields. Replaces Cloudinary; local PDFs open/preview directly.
+// Stores the file durably in MySQL (served at /files/<token>/<name>) AND creates
+// the resident's docket record in one step — pick a PDF and it's saved.
 exports.uploadLocal = asyncHandler(async (req, res) => {
   if (!req.file) throw new AppError('No file uploaded', 400);
   const userId = req.body.userId;
   if (!userId) throw new AppError('userId is required', 400);
 
-  const base = String(config.app.baseUrl || '').replace(/\/+$/, '');
-  const url = `${base}/uploads/documents/${req.file.filename}`;
+  const stored = await fileStore.save(req.file.buffer, req.file.originalname, req.file.mimetype);
+  const url = `${fileStore.publicOrigin(req)}${stored.path}`;
   const kind = req.body.kind || 'booking_docket';
   const title = (req.body.title && req.body.title.trim())
     || (req.file.originalname || '').replace(/\.[^.]+$/, '')
@@ -46,7 +45,9 @@ exports.add = asyncHandler(async (req, res) => {
 exports.remove = asyncHandler(async (req, res) => {
   const userId = await UserDocumentModel.docProperty(req.params.id);
   if (!userId) throw new AppError('Document not found', 404);
+  const url = await UserDocumentModel.fileUrl(req.params.id);
   await UserDocumentModel.remove(req.params.id);
+  await fileStore.removeByUrl(url);
   return success(res, await UserDocumentModel.listForUser(userId), 'Document removed');
 });
 

@@ -56,6 +56,9 @@ router.use('/stats', require('./admin/statsRoutes'));           // A2
 router.use('/media', require('./admin/mediaRoutes'));           // A17
 router.use('/settings', require('./admin/settingsRoutes'));     // A18
 router.use('/ai', require('./admin/aiRoutes'));                 // A15
+const crmRoutes = require('./admin/crmRoutes');
+router.use('/crm', crmRoutes.crm);           // Resident CRM / 360 / dockets register
+router.use('/insights', crmRoutes.insights); // Module dashboards
 
 // All 20 admin modules mounted (A0–A19).
 // router.use('/food', require('./admin/foodRoutes'));          // A5

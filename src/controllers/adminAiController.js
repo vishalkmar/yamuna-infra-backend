@@ -56,11 +56,25 @@ exports.health = asyncHandler(async (req, res) => {
 exports.reindex = asyncHandler(async (req, res) => success(res, await M.reindexAll(), 'Knowledge base reindexed'));
 
 // ---------- Test console ----------
+// Optional `asUserId` lets an admin preview what a specific resident would get
+// (their own payments/properties are included), e.g. "meri agli kist kab hai?".
 exports.testChat = asyncHandler(async (req, res) => {
-  const { message } = req.body;
-  const result = await M.answer(message, []);
-  const retrieved = await M.retrieve(message, 4);
-  return success(res, { ...result, retrieved });
+  const { message, asUserId } = req.body;
+  const result = await M.answer(message, [], undefined, { userId: asUserId || null });
+  return success(res, result);
 });
 
 module.exports = exports;
+
+// GET /api/admin/ai/capabilities — what the bot can draw on besides the
+// admin's own sources (built-in Braj guide topics + live data tools).
+exports.capabilities = asyncHandler(async (req, res) => {
+  const { GUIDE } = require('../services/vrindavanGuide');
+  const { TOOLS } = require('../services/aiTools');
+  const config = require('../config/env');
+  return success(res, {
+    guide: GUIDE.map(g => ({ id: g.id, title: g.title, text: g.text })),
+    tools: TOOLS.map(t => ({ name: t.name, route: t.route, keywords: t.keywords })),
+    models: { primary: config.llm.model, fallbacks: config.llm.fallbackModels, embeddings: config.embeddings.model, hedgeMs: config.llm.hedgeMs },
+  });
+});

@@ -60,8 +60,11 @@ exports.initiate = asyncHandler(async (req, res) => {
   const amount = Number(inst.amount) + Number(inst.late_fee || 0);
   const user = await UserModel.findById(req.user.sub);
   const orderId = `YIP-${inst.property_id}-${inst.id}-${Date.now()}`;
-  const returnUrl = `${config.app.baseUrl}/api/payment/return?order_id={order_id}`;
-  const notifyUrl = `${config.app.baseUrl}/api/payment/webhook`;
+  // Built from this request's host: APP_BASE_URL may be stale/localhost, and
+  // Cashfree rejects non-https return URLs.
+  const page = require('../services/checkoutPage');
+  const returnUrl = page.returnUrl(req);
+  const notifyUrl = page.notifyUrl(req);
 
   let environment = config.cashfree.env;
   let paymentSessionId = null;
@@ -77,7 +80,8 @@ exports.initiate = asyncHandler(async (req, res) => {
       });
       cashfreeOrderId = order.cashfreeOrderId;
       paymentSessionId = order.paymentSessionId;
-      paymentLink = order.paymentLink;
+      // v3 returns no hosted URL — open our SDK launcher page in the WebView.
+      paymentLink = order.paymentLink || page.checkoutUrl(req, { orderId, sessionId: order.paymentSessionId, env: environment });
     } catch (e) {
       throw new AppError(`Cashfree order failed: ${e.message}`, 502);
     }

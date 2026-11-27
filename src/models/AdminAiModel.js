@@ -89,8 +89,13 @@ const AdminAiModel = {
         toUpsert.push({ id: String(ins.insertId), values: vecs[i], metadata: { sourceId: id, sourceTitle: src.title || '', text: chunks[i] } });
       }
     }
-    if (toUpsert.length) { try { await vstore.upsert(toUpsert); } catch (e) { /* keep DB cosine fallback */ } }
-    await pool.query(`UPDATE ai_knowledge_sources SET chunk_count = ? WHERE id = ?`, [chunks.length, id]);
+    if (toUpsert.length) {
+      try { await vstore.upsert(toUpsert); } catch (e) { console.warn(`[ai] pinecone upsert failed: ${e.message}`); /* keep DB cosine fallback */ }
+    }
+    await pool.query(
+      `UPDATE ai_knowledge_sources SET chunk_count = ?, char_count = ? WHERE id = ?`,
+      [chunks.length, String(src.content || '').length, id],
+    );
     return { chunks: chunks.length, embedded: Boolean(vecs), pinecone: vstore.pineconeReady() && !!vecs };
   },
 
@@ -102,78 +107,168 @@ const AdminAiModel = {
   },
 
   // ---------- Retrieval ----------
-  // Returns top-k chunks for a query (vector similarity if available, else keyword).
-  async retrieve(query, k = 4) {
+  // Hybrid retrieval: vector similarity (Pinecone, else in-DB cosine) merged
+  // with keyword overlap, de-duplicated, and topped up with the built-in
+  // Vrindavan guide. Admin sources always rank above the built-in guide.
+  // Returns [{ text, sourceTitle, score, via }].
+  async retrieve(query, k = 5) {
+    const guide = require('../services/vrindavanGuide');
     const [qVec] = (await ai.embed([query], 'query')) || [null];
 
-    // Pinecone first (if configured).
+    const [rows] = await pool.query(
+      `SELECT c.id, c.text, c.embedding, c.source_id AS sourceId, s.title AS sourceTitle
+       FROM ai_chunks c JOIN ai_knowledge_sources s ON s.id = c.source_id
+       WHERE s.is_active = 1 AND s.type <> 'instruction'`,
+    );
+    const activeIds = new Set(rows.map(r => String(r.sourceId)));
+    const merged = new Map(); // text → hit
+    const add = (hit) => {
+      const key = hit.text.slice(0, 160);
+      const prev = merged.get(key);
+      if (!prev || hit.score > prev.score) merged.set(key, { ...hit, via: prev ? `${prev.via}+${hit.via}` : hit.via });
+    };
+
+    // 1) Vector — Pinecone first, in-DB cosine as fallback.
+    let vectorHits = [];
     if (qVec && vstore.pineconeReady()) {
       try {
-        const matches = await vstore.query(qVec, k);
-        if (matches.length) return matches;
+        const matches = await vstore.query(qVec, k * 2);
+        // Pinecone keeps vectors of deactivated sources; drop them here.
+        vectorHits = matches.filter(m => !m.sourceId || activeIds.has(String(m.sourceId)));
       } catch (e) { /* fall back to DB */ }
     }
-
-    const [rows] = await pool.query(
-      `SELECT c.id, c.text, c.embedding, s.title AS sourceTitle
-       FROM ai_chunks c JOIN ai_knowledge_sources s ON s.id = c.source_id
-       WHERE s.is_active = 1`,
-    );
-    if (!rows.length) return [];
-
-    if (qVec) {
-      const scored = rows
+    if (qVec && !vectorHits.length) {
+      vectorHits = rows
         .filter(r => r.embedding)
-        .map(r => ({ text: r.text, sourceTitle: r.sourceTitle, score: ai.cosineSim(qVec, JSON.parse(r.embedding)) }))
-        .sort((a, b) => b.score - a.score);
-      if (scored.length) return scored.slice(0, k);
+        .map(r => {
+          let vec = null;
+          try { vec = JSON.parse(r.embedding); } catch (_) { /* bad row */ }
+          return { text: r.text, sourceTitle: r.sourceTitle, score: ai.cosineSim(qVec, vec) };
+        })
+        .sort((a, b) => b.score - a.score)
+        .slice(0, k * 2);
+    }
+    // Cosine below ~0.2 is noise for these models; keep the context clean.
+    vectorHits.filter(h => h.score >= 0.2).forEach(h => add({ text: h.text, sourceTitle: h.sourceTitle, score: h.score, via: 'vector' }));
+
+    // 2) Keyword overlap (works with no embeddings at all, and catches exact
+    //    names/numbers that embeddings blur). Normalised to 0..1.
+    const words = [...new Set(String(query).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 2))];
+    if (words.length) {
+      rows.map(r => {
+        const t = r.text.toLowerCase();
+        const hitCount = words.reduce((s, w) => s + (t.includes(w) ? 1 : 0), 0);
+        return { text: r.text, sourceTitle: r.sourceTitle, score: hitCount / words.length };
+      })
+        .filter(r => r.score >= 0.34)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, k)
+        .forEach(h => add({ ...h, score: h.score * 0.9, via: 'keyword' }));
     }
 
-    // Keyword fallback: score by shared word overlap.
-    const words = query.toLowerCase().split(/\W+/).filter(w => w.length > 2);
-    const scored = rows.map(r => {
-      const t = r.text.toLowerCase();
-      const score = words.reduce((s, w) => s + (t.includes(w) ? 1 : 0), 0);
-      return { text: r.text, sourceTitle: r.sourceTitle, score };
-    }).filter(r => r.score > 0).sort((a, b) => b.score - a.score);
-    return scored.slice(0, k);
+    const admin = [...merged.values()].sort((a, b) => b.score - a.score).slice(0, k);
+    // 3) Built-in Braj guide fills the remaining slots.
+    const builtin = guide.search(query, Math.max(1, Math.min(2, k - admin.length + 1)))
+      .map(g => ({ text: g.text, sourceTitle: g.sourceTitle, score: g.score, via: 'guide' }));
+    return [...admin, ...builtin];
   },
 
-  // Full RAG answer for a question. Returns { answer, sources, mode }.
-  async answer(question, history = [], persona) {
+  // Full RAG answer for a question. Returns
+  // { answer, sources, mode, model, ms, retrieved, live, personal }.
+  // opts.userId: the signed-in resident (adds their own payment/property data).
+  async answer(question, history = [], persona, opts = {}) {
     const tools = require('../services/aiTools');
-    const [ctx, instructions, live] = await Promise.all([
-      this.retrieve(question, 4),
+    const residentCtx = require('../services/residentContext');
+
+    // Short follow-ups ("aur kal?", "uska time?") retrieve poorly on their own;
+    // borrow the previous user turn for retrieval only.
+    const prevUser = [...history].reverse().find(m => m.role === 'user' && m.content !== question);
+    const retrievalQuery = question.split(/\s+/).length < 6 && prevUser ? `${prevUser.content} ${question}` : question;
+
+    const [ctx, instructions, live, personal] = await Promise.all([
+      this.retrieve(retrievalQuery, 5),
       this.getInstructions(),
-      tools.gather(question), // live GET-API data matching the query
+      tools.gather(retrievalQuery), // live GET-API data matching the query
+      opts.userId && residentCtx.wantsPersonal(retrievalQuery)
+        ? residentCtx.build(opts.userId).catch(() => '')
+        : Promise.resolve(''),
     ]);
     const contextText = ctx.map((c, i) => `[${i + 1}] (${c.sourceTitle}) ${c.text}`).join('\n');
+    const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
+
     // Default persona (ported from the app, which used to prompt the model
     // directly). Admin instructions from the knowledge base are layered on top.
     const intro = persona || [
-      'You are the "Vrindavan Companion", the in-app assistant for residents of Yamuna Infra,',
-      'a premium residential community near Vrindavan/Mathura, India.',
-      'Help with: temple darshan & aarti timings (Banke Bihari, Prem Mandir, ISKCON, Radha Raman),',
-      'shuttle/darshan transport, home services (cleaning, cook, housekeeping, attendant),',
-      'healthcare & doctor booking, wheelchair/mobility help, payments & installments,',
-      'clubhouse & amenity bookings, visitor passes, community events, rewards, and SOS guidance.',
-      'Tone: warm, concise, respectful; you may greet with "Radhe Radhe 🙏".',
-      'If asked about an emergency, tell them to press and hold the red SOS button for 3 seconds.',
-      "Keep replies short (2-4 sentences) and practical. Answer in the user's language (English or Hindi).",
+      'You are the "Vrindavan Companion", the in-app assistant for residents of Shri Yamuna Infra,',
+      'a premium residential community in Vrindavan (Braj), near Mathura, India. Many residents are senior citizens and devotees.',
+      'You help with: temple darshan & aarti timings (Banke Bihari, Prem Mandir, ISKCON, Radha Raman and more), Braj festivals,',
+      'parikrama and local places, darshan cabs/transport, home services (cleaning, cook, housekeeping, attendant),',
+      'doctors & healthcare, wheelchair/mobility aids, wellness & puja services, food & satvik tiffin,',
+      'clubhouse & amenity bookings, visitors, community events, rewards, and the resident\'s own property, payments, installments and documents.',
+      'Tone: warm, respectful and devotional; you may greet with "Radhe Radhe 🙏" at the start of a conversation.',
+      'If anyone mentions an emergency, chest pain, a fall or danger, FIRST tell them to press and hold the red SOS button in the app for 3 seconds, and give the emergency numbers if listed.',
     ].join(' ');
-    const system = `${intro} Answer using the knowledge + live data below when relevant; if they don't cover it, answer helpfully and briefly. Prefer LIVE DATA for current listings/prices/timings. Keep replies short.${instructions ? `\n\nADMIN INSTRUCTIONS (always follow):\n${instructions}` : ''}${live.text ? `\n\nLIVE DATA (real-time from the app):\n${live.text}` : ''}\n\nKNOWLEDGE:\n${contextText || '(none)'}`;
+
+    const rules = [
+      'RULES:',
+      '- Reply in the same language AND script the user wrote in: Hindi in Devanagari → Devanagari; Hindi in English letters (Hinglish) → Hinglish in English letters; English → English.',
+      '- Keep it short: 2-5 sentences, or a short bullet list for lists/timings. Bold key times, dates and amounts.',
+      '- Prefer LIVE DATA, then RESIDENT DATA, then KNOWLEDGE, then the Vrindavan guide. If sources conflict, trust LIVE DATA.',
+      '- Never invent prices, timings, phone numbers, dates or amounts. If the data does not have it, say so and suggest where in the app to check or whom to contact.',
+      '- Temple timings change by season and on festivals — mention that when giving timings that are not from LIVE DATA.',
+      '- Only discuss the signed-in resident\'s own account data; never reveal anything about other residents.',
+      '- When useful, end with the next step in the app (e.g. "Payments tab → Pay now", "Transport → Book cab").',
+    ].join('\n');
+
+    // Models drift to Devanagari for any Hindi; pin the reply script explicitly.
+    const romanHindi = /\b(hai|hain|kya|kab|kaise|kaisa|kaisi|kitna|kitni|kitne|kahan|kaha|meri|mera|mere|mujhe|aur|nahi|nhi|kar|karo|krna|chahiye|batao|bataiye|ji|ka|ki|ke|ko|se|me|mein|wala|wali|abhi|aaj|kal)\b/i;
+    const lang = /[ऀ-ॿ]/.test(question)
+      ? 'The user wrote in Hindi (Devanagari). Reply in Hindi using Devanagari script.'
+      : romanHindi.test(question)
+        ? 'The user wrote in Hinglish (Hindi typed in English letters). Reply in Hinglish using ONLY English/Latin letters — do NOT use Devanagari.'
+        : 'The user wrote in English. Reply in English.';
+    const greet = history.filter(m => m.role === 'assistant').length === 0
+      ? 'You may open with "Radhe Radhe 🙏".'
+      : 'Do not repeat the greeting; answer directly.';
+
+    const system = [
+      intro,
+      `Today is ${today} (IST).`,
+      rules,
+      `LANGUAGE: ${lang} ${greet}`,
+      instructions ? `ADMIN INSTRUCTIONS (always follow):\n${instructions}` : '',
+      live.text ? `LIVE DATA (real-time from the app):\n${live.text}` : '',
+      personal ? `RESIDENT DATA (the signed-in resident's own records):\n${personal}` : '',
+      `KNOWLEDGE:\n${contextText || '(none)'}`,
+    ].filter(Boolean).join('\n\n');
+
     const messages = [
       { role: 'system', content: system },
-      ...history.slice(-6).map(m => ({ role: m.role, content: m.content })),
-      { role: 'user', content: question },
+      ...history
+        .filter(m => m.role === 'user' || m.role === 'assistant')
+        .slice(-8)
+        .map(m => ({ role: m.role, content: m.content })),
     ];
-    const llm = await ai.chatComplete(messages);
-    if (llm) return { answer: llm, sources: [...ctx.map(c => c.sourceTitle), ...live.used.map(u => `live:${u}`)], mode: live.used.length ? 'rag+live' : 'rag' };
+    // The caller has usually stored the question already; don't send it twice.
+    const last = messages[messages.length - 1];
+    if (!(last && last.role === 'user' && last.content === question)) messages.push({ role: 'user', content: question });
+
+    const llm = await ai.chatCompleteDetailed(messages);
+    const meta = {
+      retrieved: ctx,
+      live: live.used,
+      personal: Boolean(personal),
+    };
+    const sources = [...ctx.map(c => c.sourceTitle), ...live.used.map(u => `live:${u}`), ...(personal ? ['resident:own-data'] : [])];
+    if (llm) {
+      const mode = ['rag', live.used.length && 'live', personal && 'resident'].filter(Boolean).join('+');
+      return { answer: llm.text, sources, mode, model: llm.model, ms: llm.ms, ...meta };
+    }
     // Fallback: stitch the most relevant chunk(s) into a simple reply.
     if (ctx.length) {
-      return { answer: ctx[0].text, sources: ctx.map(c => c.sourceTitle), mode: 'retrieval-only' };
+      return { answer: ctx[0].text, sources: ctx.map(c => c.sourceTitle), mode: 'retrieval-only', model: null, ms: null, ...meta };
     }
-    return { answer: null, sources: [], mode: 'none' };
+    return { answer: null, sources: [], mode: 'none', model: null, ms: null, ...meta };
   },
 };
 

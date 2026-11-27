@@ -51,7 +51,9 @@ const CompanionModel = {
   async addMessage(userId, role, content) {
     const [r] = await pool.query(
       `INSERT INTO ai_messages (user_id, role, content) VALUES (?, ?, ?)`,
-      [userId, role, content],
+      // Column is VARCHAR(1000); a long LLM reply must not fail the whole chat
+      // request after the answer was already generated.
+      [userId, role, String(content ?? '').slice(0, 1000)],
     );
     return r.insertId;
   },

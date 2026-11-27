@@ -48,12 +48,13 @@ function idx() {
 async function upsert(items) {
   if (!items.length) return;
   await ensureIndex();
-  await idx().upsert(items);
+  // SDK v7 takes { records } (the old bare-array form throws "Must pass in at least 1 record").
+  for (let i = 0; i < items.length; i += 100) await idx().upsert({ records: items.slice(i, i + 100) });
 }
 
 async function deleteByIds(ids) {
   if (!ids.length) return;
-  try { await ensureIndex(); await idx().deleteMany(ids.map(String)); } catch (_) { /* ignore */ }
+  try { await ensureIndex(); await idx().deleteMany({ ids: ids.map(String) }); } catch (_) { /* ignore */ }
 }
 
 // Returns [{ text, sourceTitle, score }]
@@ -63,6 +64,7 @@ async function query(vector, topK = 4) {
   return (res.matches || []).map(m => ({
     text: m.metadata?.text || '',
     sourceTitle: m.metadata?.sourceTitle || '',
+    sourceId: m.metadata?.sourceId ?? null,
     score: m.score,
   }));
 }

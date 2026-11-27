@@ -54,7 +54,9 @@ exports.chat = asyncHandler(async (req, res) => {
   const history = await CompanionModel.listMessages(req.user.sub);
   let reply;
   try {
-    const result = await AdminAiModel.answer(message, history);
+    // userId comes from the verified JWT only, so the bot can read this
+    // resident's own payments/properties and nobody else's.
+    const result = await AdminAiModel.answer(message, history, undefined, { userId: req.user.sub });
     reply = result.answer || aiReply(message);
   } catch (e) {
     reply = aiReply(message);

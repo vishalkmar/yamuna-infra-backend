@@ -25,6 +25,11 @@ const UserDocumentModel = {
     return r.affectedRows > 0;
   },
 
+  async fileUrl(id) {
+    const [[row]] = await pool.query('SELECT file_url AS url FROM user_documents WHERE id = ? LIMIT 1', [id]);
+    return row ? row.url : null;
+  },
+
   async docProperty(id) {
     const [[row]] = await pool.query('SELECT user_id AS userId FROM user_documents WHERE id = ? LIMIT 1', [id]);
     return row ? row.userId : null;

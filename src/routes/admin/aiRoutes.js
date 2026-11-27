@@ -27,7 +27,11 @@ router.put('/sources/:id', canWrite, validate({ body: sourceUpdate }), ctrl.upda
 router.delete('/sources/:id', canWrite, ctrl.deleteSource);
 
 router.get('/health', requireAdmin(), ctrl.health);
+router.get('/capabilities', requireAdmin(), ctrl.capabilities);
 router.post('/reindex', canWrite, ctrl.reindex);
-router.post('/chat', requireAdmin(), validate({ body: Joi.object({ message: Joi.string().min(1).max(1000).required() }) }), ctrl.testChat);
+router.post('/chat', requireAdmin(), validate({ body: Joi.object({
+  message: Joi.string().min(1).max(1000).required(),
+  asUserId: Joi.number().integer().positive().allow(null),
+}) }), ctrl.testChat);
 
 module.exports = router;
