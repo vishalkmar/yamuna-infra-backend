@@ -24,7 +24,7 @@ async function streamStatementPdf(res, propertyId) {
 
   const doc = new PDFDocument({ size: 'A4', margin: 40 });
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="statement-${ctx.flatNo || ctx.propertyId}.pdf"`);
+  res.setHeader('Content-Disposition', `attachment; filename="statement-${String(ctx.flatNo || ctx.propertyId).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60)}.pdf"`);
   doc.pipe(res);
   drawStatement(doc, data);
   doc.end();

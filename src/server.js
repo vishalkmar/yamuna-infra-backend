@@ -28,7 +28,6 @@ app.get('/api/health', async (req, res) => {
       server: 'UP',
       database: 'DISCONNECTED',
       message: 'Server is running but database connection failed',
-      error: err.message,
       uptime: Math.floor(process.uptime()),
       timestamp: new Date().toISOString()
     });
@@ -48,6 +47,9 @@ async function bootstrap() {
   }
 
   const server = require('http').createServer(app);
+  require('./middleware/security').hardenServer(server);
+  // Drop expired logout entries once a day.
+  setInterval(() => require('./services/authSessions').purgeExpired(), 24 * 3600 * 1000).unref();
   require('./services/realtime').attach(server);
   require('./services/customerEvents').startScheduler();
   server.listen(config.port, () => {

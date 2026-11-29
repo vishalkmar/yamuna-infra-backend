@@ -47,8 +47,19 @@ exports.placeFoodOrder = asyncHandler(async (req, res) => {
   // Tie the payment to this order so "My bookings" shows it as paid.
   if (req.body.paymentOrderId && order && order.id) {
     const { pool } = require('../config/db');
-    await pool.query("UPDATE quick_orders SET ref_id = ?, kind = 'food' WHERE order_id = ? AND user_id = ?",
-      [String(order.id), req.body.paymentOrderId, req.user.sub]).catch(() => {});
+    // Only a payment that covers this order's server-computed total may be
+    // linked to it, and the receipt lines are rebuilt from the real order.
+    const [[q]] = await pool.query("SELECT amount FROM quick_orders WHERE order_id = ? AND user_id = ? AND (ref_id IS NULL OR ref_id = '')", [req.body.paymentOrderId, req.user.sub]);
+    if (q && Number(q.amount) + 0.009 >= Number(order.total)) {
+      const [lines] = await pool.query(
+        'SELECT name, qty, price, qty * price AS amount FROM food_order_items WHERE order_id = ?',
+        [order.id],
+      ).catch(() => [[]]);
+      await pool.query("UPDATE quick_orders SET ref_id = ?, kind = 'food', items = COALESCE(?, items) WHERE order_id = ? AND user_id = ?",
+        [String(order.id), lines.length ? JSON.stringify(lines) : null, req.body.paymentOrderId, req.user.sub]).catch(() => {});
+    } else if (q) {
+      console.warn('[food] payment', req.body.paymentOrderId, 'does not cover order', order.id, '- not linked');
+    }
   }
   return success(res, order, 'Order placed', 201);
 });

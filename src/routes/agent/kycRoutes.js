@@ -17,7 +17,7 @@ router.post(
     body: Joi.object({
       docType: Joi.string().valid(...DOC_TYPES).default('other'),
       label: Joi.string().max(140).allow('', null),
-      url: Joi.string().max(500).required(),
+      url: Joi.string().max(500).pattern(new RegExp('^(https?:|/files/)', 'i')) /* no javascript: links */.required(),
     }),
   }),
   ctrl.submit,

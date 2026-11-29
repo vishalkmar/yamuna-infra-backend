@@ -134,9 +134,13 @@ async function quickPaid(userId, orderId, raw) {
   const cf = await cashfree.fetchPaymentDetails(orderId);
   const paidAt = cf?.paidAt || new Date();
   const label = PURPOSE[purpose] || 'Booking';
-  const items = order?.items?.length
-    ? order.items.map(i => ({ description: `${i.qty ? `${i.qty} × ` : ''}${i.name}`, detail: i.detail || null, amount: Number(i.amount ?? (Number(i.price || 0) * Number(i.qty || 1))) }))
-    : [{ description: label, detail: order?.remarks || raw?.order_note || null, amount }];
+  let items = order?.items?.length
+    ? order.items.map(i => ({ description: `${i.qty ? `${i.qty} × ` : ''}${String(i.name || '').slice(0, 120)}`, detail: i.detail ? String(i.detail).slice(0, 200) : null, amount: Number(i.amount ?? (Number(i.price || 0) * Number(i.qty || 1))) }))
+    : null;
+  // Line items come from the app; only print them if they add up to what the
+  // gateway actually charged — otherwise a single line with the real amount.
+  if (items && Math.abs(items.reduce((t, i) => t + (Number(i.amount) || 0), 0) - amount) > 1) items = null;
+  if (!items) items = [{ description: label, detail: order?.remarks || raw?.order_note || null, amount }];
   const receiptNo = `YI-${purpose.slice(0, 3).toUpperCase()}-${String(orderId).split('-').pop()}`;
   const payment = [
     ['Receipt no.', receiptNo],

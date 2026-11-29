@@ -31,7 +31,15 @@ const RewardModel = {
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
-      await conn.query(`UPDATE reward_accounts SET points = points - ? WHERE user_id = ?`, [offer.pointsCost, userId]);
+      // Check-and-deduct in one statement: parallel redeems can't overspend.
+      const [upd] = await conn.query(
+        `UPDATE reward_accounts SET points = points - ? WHERE user_id = ? AND points >= ?`,
+        [offer.pointsCost, userId, offer.pointsCost],
+      );
+      if (upd.affectedRows !== 1) {
+        const AppError = require('../utils/AppError');
+        throw new AppError('Not enough points for this reward.', 400);
+      }
       await conn.query(
         `INSERT INTO reward_ledger (user_id, points, reason) VALUES (?, ?, ?)`,
         [userId, -offer.pointsCost, `Redeemed: ${offer.title}`],

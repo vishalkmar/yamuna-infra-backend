@@ -46,18 +46,81 @@ const TARGETS = {
 };
 const SERVICE_TRADES = { plumber: ['plumber', 'nal ', 'leak', 'tap', 'pipe', 'toilet', 'flush'], electrician: ['electrician', 'bijli', 'switch', 'fan', 'light', 'mcb', 'wiring'], carpenter: ['carpenter', 'mistri', 'darwaza', 'door', 'lock', 'furniture'], 'ac & appliance repair': ['ac ', 'fridge', 'washing', 'geyser', 'appliance'], painter: ['painter', 'paint', 'deewar', 'seepage'], 'pest control': ['pest', 'cockroach', 'keede', 'termite', 'deemak', 'mosquito', 'machhar'], 'ro & water purifier': ['ro ', 'water purifier', 'filter'] };
 
+// ---- typo tolerance: map misspelt words onto known ones ("installmt",
+// "instalment", "docet", "trasaction", "electrican", "bokking"…) ----
+const VOCAB = {
+  installment: ['installment', 'installmt', 'instalment', 'installement', 'instalmet', 'instllment', 'installmnt', 'intallment', 'installmen', 'instalments', 'installmets'],
+  transaction: ['transaction', 'transection', 'transcation', 'trasaction', 'transactin', 'tranaction', 'transction', 'transations'],
+  docket: ['docket', 'doket', 'docet', 'dockit', 'dockat', 'docketr'],
+  booking: ['booking', 'bokking', 'bookng', 'boking', 'bookin'],
+  electrician: ['electrician', 'electrican', 'electricain', 'elecrician', 'electrition', 'eletrician', 'electricion'],
+  plumber: ['plumber', 'plumbar', 'plamber', 'plumbr'],
+  payment: ['payment', 'paymnt', 'payemnt', 'paymet', 'payement', 'pyment', 'payemt'],
+  receipt: ['receipt', 'reciept', 'receit', 'reciet', 'recipt'],
+  property: ['property', 'propery', 'proprty', 'propert', 'properti', 'propertey'],
+  overdue: ['overdue', 'ovedue', 'overdeu', 'ovrdue'],
+  doctor: ['doctor', 'docter', 'doctr', 'dactor', 'daktar'],
+  schedule: ['schedule', 'shedule', 'schedual'],
+};
+const TYPO = new Map(Object.entries(VOCAB).flatMap(([word, list]) => list.map(t => [t, word])));
+function lev(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+function fixTypos(q) {
+  return q.replace(/[a-z]{5,}/g, w => {
+    const plural = /s$/.test(w) ? 's' : '';
+    const base = w.replace(/s$/, '');
+    if (VOCAB[w] || VOCAB[base]) return w; // already correct ("bookings" stays plural)
+    if (TYPO.has(w)) return TYPO.get(w);
+    if (TYPO.has(base)) return TYPO.get(base) + plural;
+    for (const word of Object.keys(VOCAB)) if (lev(base, word) <= (word.length >= 8 ? 2 : 1)) return word + plural;
+    return w;
+  });
+}
+
+const SHORT_DUE = [' due', ' dues', ' kist', ' kisht', ' kisti', ' installment', ' emi', 'किस्त', ' देय'];
+const TOTALISH = [' total', ' sari', ' saari', ' sab ', ' sabhi', ' all ', ' kul ', ' poora', ' pura', ' remaining', ' kitna', ' kitni', ' कुल', ' सारी', ' सब'];
+const SERVICE_WORDS = [' service', ' services', ' seva', ' sewa', ' सेवा', ' सर्विस'];
+
 function detect(question) {
-  const q = norm(question);
+  const q = ` ${fixTypos(norm(question).trim())} `;
   let intents = Object.entries(KW).filter(([, words]) => has(q, words)).map(([k]) => k);
   // "booking docket" is a document, not a list of service bookings
   if (intents.includes('dockets') && q.includes('booking docket') && !q.includes('bookings')) intents = intents.filter(i => i !== 'bookings');
-  // generic personal money words → pending/next due
-  if (!intents.length && has(q, [' kist', 'installment', ' emi', 'किस्त']) && has(q, [' meri', ' mera', ' my ', 'मेरी'])) intents.push('next_due');
+  // "installment kitni h" / "how many emi" → the plan (count), not money
+  if (!intents.length && has(q, SHORT_DUE) && /\b(kitni|kitne|how many|count|number)\b/.test(q) && !/\b(amount|paisa|paise|rupay|rupees|kitna)\b/.test(q)) intents.push('plan');
+  // incomplete money questions: "only due", "due?", "kist", "total kitna pay karna hai sari installment ka"
+  if (!intents.some(i => ['next_due', 'plan', 'pending', 'property'].includes(i)) && (has(q, SHORT_DUE) || /\b(pay|payment|amount|paisa|paise|rupay|rupees|bharna|dena)\b/.test(q))) {
+    if (has(q, TOTALISH) || has(q, [' bacha', ' baaki', ' baki', ' remaining'])) intents.push('pending');
+    else if (has(q, SHORT_DUE) || /\b(kab|when|next|agla|agli)\b/.test(q)) intents.push('next_due');
+    else if (q.trim().split(' ').length <= 3) intents.push('next_due'); // just "payment"
+  }
+  if (!intents.length && /\b(property|flat|ghar|plot|unit|makan)\b/.test(q) && q.trim().split(' ').length <= 4) intents.push('property');
   let target = null;
   for (const [k, words] of Object.entries(TARGETS)) { if (has(q, words)) { target = k; break; } }
-  const wantsBook = target && (has(q, BOOK_VERB) || guide.HOW.test(question) || /\b(karna|krna|hai|he)\b/.test(q));
+  if (!target && has(q, SERVICE_WORDS) && !intents.includes('bookings')) target = 'services';
+  const words = q.trim().split(' ').length;
+  // any service named → show options to book (a list is always useful), food only when asked
+  const wantsBook = target && (target !== 'food' || has(q, BOOK_VERB) || guide.HOW.test(question) || words <= 4);
   if (wantsBook && !intents.includes('bookings')) intents.push('book');
   return { intents: [...new Set(intents)].slice(0, 3), target, q };
+}
+
+// Follow-ups that only make sense with the previous turn ("yes please",
+// "aur?", "sirf due", "uska details", "ok", "haan", "more").
+const FOLLOW = /^(yes|yes please|yeah|yep|ok|okay|ok please|please|haan|han|ha|hmm|ji|ji haan|theek|thik|sure|go ahead|kar do|karo|krdo|kardo|dikhao|show|details|more|aur|aur\?|or|uska|wo|woh|same|phir|fir|haan ji|ha ji|bilkul)\b/i;
+// short questions that point back ("last wali kab hai", "uska total", "sirf due")
+const REFER = /\b(last|first|pehli|pehla|aakhri|akhri|wali|wala|wale|uska|uski|uske|iska|iski|unka|aur|sirf|only|bas|just|details|detail|kab|kitna|kitni|kitne|total|same|phir|fir|more|bhi|that|this|it|those|kaunsa|konsa)\b/i;
+function isFollowUp(question) {
+  const t = String(question || '').trim().toLowerCase();
+  const n = t.split(/\s+/).length;
+  // "ok thanks", "theek hai bas", "great" close the topic — don't repeat cards
+  if (/\b(thank|thanks|thanku|thx|ty|shukriya|dhanyavad|dhanyawad|great|nice|perfect|got it|samajh gaya|ho gaya|bas|no|nahi|nhi)\b|धन्यवाद|शुक्रिया/i.test(t)) return false;
+  return FOLLOW.test(t) || n <= 2 || (n <= 6 && REFER.test(t));
 }
 
 // ---------------------------------------------------------------- dates
@@ -300,6 +363,12 @@ async function cardsFor(intent, userId, ctx) {
       const MealModel = require('../models/MealModel');
       const cats = await MealModel.listFoodCategories().catch(() => []);
       push({ title: 'Order food', icon: 'shopping-bag', items: cats.slice(0, 8).map(c => ({ title: c.name, sub: c.itemCount ? `${c.itemCount} items` : null })), actions: [{ label: 'Open menu', link: 'food' }] }, `Food categories: ${cats.map(c => c.name).join(', ')}.`);
+    } else if (target === 'services') {
+      const MENU = [['🧹', 'Home Cleaning', 'cleaning'], ['👨‍🍳', 'Book a Cook', 'cook'], ['🛠️', 'Maintenance (plumber, electrician…)', 'maintenance'], ['🧺', 'Housekeeping / maid', 'housekeeping'],
+        ['🩺', 'Doctor & Healthcare', 'healthcare'], ['🧘', 'Wellness & Spa', 'wellness'], ['🦽', 'Mobility Aid', 'mobility'], ['🍲', 'Food & Tiffin', 'food'], ['🚕', 'Cab / Darshan transport', 'transport'], ['🛕', 'Temples & Darshan', 'darshan']];
+      push({ title: 'Services you can book', icon: 'grid', subtitle: 'Tell me which one — e.g. "electrician chahiye" — or open it below',
+        items: MENU.map(([icon, label, link]) => ({ title: `${icon} ${label}`, actions: [{ label: 'Open', link }] })) },
+      'Services available: cleaning, cook, maintenance (plumber/electrician/carpenter/AC/painter/pest/RO), housekeeping, doctor, wellness, mobility aids, food, cab, darshan.');
     } else if (target === 'cab') {
       push({ title: 'Book a cab / auto', icon: 'navigation', subtitle: 'Set pickup & drop to see fares', actions: [{ label: 'Open Darshan & Transport', link: 'transport' }] }, 'Cabs are booked from Services ▸ Darshan.');
     }
@@ -309,9 +378,50 @@ async function cardsFor(intent, userId, ctx) {
 }
 
 // Main entry: returns { cards, context (for the LLM), intents }.
-async function run(userId, question) {
-  const { intents, target, q } = detect(question);
-  const topics = guide.match(question);
+const INTENT_NAMES = ['next_due', 'plan', 'property', 'pending', 'dockets', 'transactions', 'bookings', 'book'];
+const TARGET_NAMES = Object.keys(TARGETS).concat('services');
+
+// Ask the LLM (if it is up) to classify a question the keywords missed.
+async function classify(question, prevUser) {
+  try {
+    const ai = require('./aiService');
+    if (!ai.llmReady()) return null;
+    const prompt = [
+      { role: 'system', content: 'Classify a resident\'s chat message for a real-estate community app. Reply ONLY with JSON: {"intents":[...],"target":null|"..."}.\n'
+        + `intents (0-2) from: ${INTENT_NAMES.join(', ')} — next_due=next installment, plan=installment schedule/count/first/last, property=property overview, pending=total outstanding/overdue, dockets=booking documents, transactions=payments/receipts on a date, bookings=their service bookings, book=wants to book a service.\n`
+        + `target (only with book) from: ${TARGET_NAMES.join(', ')}.\nGeneral chit-chat, temples, festivals or app how-to → {"intents":[],"target":null}.` },
+      ...(prevUser ? [{ role: 'user', content: `(previous message) ${prevUser}` }] : []),
+      { role: 'user', content: question },
+    ];
+    const r = await Promise.race([ai.chatCompleteDetailed(prompt, { temperature: 0, maxTokens: 300 }), new Promise(res => setTimeout(() => res(null), 7000))]);
+    const m = r && String(r.text).match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    const j = JSON.parse(m[0]);
+    const intents = (j.intents || []).filter(i => INTENT_NAMES.includes(i)).slice(0, 2);
+    const target = TARGET_NAMES.includes(j.target) ? j.target : null;
+    if (intents.includes('book') && !target) return { intents: intents.filter(i => i !== 'book'), target: null };
+    return { intents, target };
+  } catch (_) { return null; }
+}
+
+async function run(userId, question, history = []) {
+  let { intents, target, q } = detect(question);
+  let topics = guide.match(question);
+  let via = 'keywords';
+  // Memory: a short follow-up ("yes please", "only due", "aur?", "uska
+  // details") continues the previous question's topic.
+  const prevUsers = history.filter(m => m.role === 'user' && m.content !== question).map(m => m.content).slice(-3).reverse();
+  if (!intents.length && !topics.length && isFollowUp(question)) {
+    for (const p of prevUsers) {
+      const d = detect(p);
+      const t = guide.match(p);
+      if (d.intents.length || t.length) { intents = d.intents; target = d.target; topics = t; via = 'memory'; break; }
+    }
+  }
+  if (!intents.length && !topics.length) {
+    const c = await classify(question, prevUsers[0]);
+    if (c && c.intents.length) { intents = c.intents; target = c.target; via = 'llm'; }
+  }
   const cards = [];
   const facts = [];
   for (const intent of intents) {
@@ -330,7 +440,7 @@ async function run(userId, question) {
     });
   }
   return {
-    intents, topics: topics.map(t => t.id), cards: cards.slice(0, 6),
+    intents, via, topics: topics.map(t => t.id), cards: cards.slice(0, 6),
     context: [
       facts.length ? `RESIDENT DATA SHOWN AS CARDS:\n${facts.join('\n')}` : '',
       topics.length ? `APP GUIDE (exact steps in this app):\n${guide.asText(topics)}` : '',
@@ -338,4 +448,4 @@ async function run(userId, question) {
   };
 }
 
-module.exports = { run, detect, dateRange };
+module.exports = { run, detect, dateRange, isFollowUp, fixTypos };

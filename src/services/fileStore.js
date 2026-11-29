@@ -68,9 +68,10 @@ async function removeByUrl(url) {
 // own host (behind Render's proxy, via X-Forwarded-*) so links always point at
 // the server that actually holds the file, whatever APP_BASE_URL says.
 function publicOrigin(req) {
-  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
-  const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
-  return `${proto}://${host}`;
+  // Host as routed by Render (it only forwards requests for our own domain).
+  // X-Forwarded-Host is client-controlled and deliberately ignored.
+  const proto = req.protocol === 'http' && !/^(localhost|127.0.0.1)(:|$)/.test(req.get('host') || '') ? 'https' : (req.protocol || 'https');
+  return `${proto}://${req.get('host') || ''}`;
 }
 
 module.exports = { save, get, removeByUrl, publicOrigin, ensureTable };

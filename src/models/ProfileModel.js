@@ -67,7 +67,18 @@ const ProfileModel = {
   },
 
   async updatePersonal(userId, d) {
-    if (d.name !== undefined || d.email !== undefined) {
+    // The email is the login identity (OTP goes there). A resident can't
+    // change it from the app — that would let an account take over someone
+    // else's address. The office changes it after verifying the person.
+    if (d.email !== undefined && d.email !== null && d.email !== '') {
+      const [[cur]] = await pool.query('SELECT email FROM users WHERE id = ?', [userId]);
+      if (String(cur?.email || '').toLowerCase().trim() !== String(d.email).toLowerCase().trim()) {
+        const AppError = require('../utils/AppError');
+        throw new AppError('To change your email address, please contact the office.', 400);
+      }
+      d = { ...d, email: undefined };
+    }
+    if (d.name !== undefined) {
       await pool.query(`UPDATE users SET name = COALESCE(?, name), email = COALESCE(?, email) WHERE id = ?`,
         [d.name ?? null, d.email ?? null, userId]);
     }

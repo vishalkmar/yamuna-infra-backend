@@ -194,7 +194,7 @@ const AdminAiModel = {
         ? residentCtx.build(opts.userId).catch(() => '')
         : Promise.resolve(''),
       // the resident's own data as in-chat cards + app how-to steps
-      opts.userId ? skills.run(opts.userId, question).catch(() => null) : Promise.resolve(null),
+      opts.userId ? skills.run(opts.userId, question, history).catch(() => null) : Promise.resolve(null),
     ]);
     const cards = skill ? skill.cards : [];
     const contextText = ctx.map((c, i) => `[${i + 1}] (${c.sourceTitle}) ${c.text}`).join('\n');
@@ -235,9 +235,12 @@ const AdminAiModel = {
       : romanHindi.test(question)
         ? 'The user wrote in Hinglish (Hindi typed in English letters). Reply in Hinglish using ONLY English/Latin letters — do NOT use Devanagari.'
         : 'The user wrote in English. Reply in English.';
-    const greet = history.filter(m => m.role === 'assistant').length === 0
-      ? 'You may open with "Radhe Radhe 🙏".'
-      : 'Do not repeat the greeting; answer directly.';
+    const lastBot = [...history].reverse().find(m => m.role === 'assistant');
+    const lastAt = lastBot && lastBot.createdAt ? new Date(String(lastBot.createdAt).replace(' ', 'T')).getTime() : 0;
+    const fresh = !lastBot || (lastAt && Date.now() - lastAt > 6 * 3600 * 1000);
+    const greet = fresh
+      ? 'You may open with a short "Radhe Radhe 🙏" (once).'
+      : 'This is an ongoing conversation — do NOT greet again; continue from the previous messages and answer directly. Short replies like "yes", "ok", "aur", "only due" refer to the previous message.';
 
     const system = [
       intro,
@@ -274,13 +277,37 @@ const AdminAiModel = {
       return { answer: llm.text, sources, mode, model: llm.model, ms: llm.ms, cards, ...meta };
     }
     // LLM down but we have the resident's data → the cards carry the answer.
+    const hi = /[ऀ-ॿ]/.test(question);
+    const hinglish = !hi && romanHindi.test(question);
+    const say = (en, hg, dv) => (hi ? dv : hinglish ? hg : en);
     if (cards.length) {
-      const hi = /[ऀ-ॿ]/.test(question);
-      const hinglish = romanHindi.test(question);
-      const answer = hi ? 'आपकी जानकारी नीचे दी गई है 👇' : hinglish ? 'Aapki jaankari neeche di gayi hai 👇' : 'Here are your details 👇';
+      const guideOnly = cards.every(c => c.steps);
+      const answer = guideOnly
+        ? say('Here is how to do it 👇', 'Aise karein 👇', 'ऐसे करें 👇')
+        : say('Here are your details 👇', 'Aapki jaankari neeche hai 👇', 'आपकी जानकारी नीचे है 👇');
       return { answer, sources, mode: 'cards', model: null, ms: null, cards, ...meta };
     }
-    // Fallback: stitch the most relevant chunk(s) into a simple reply.
+    // A resident chat never gets a raw knowledge chunk (it can be off-topic or
+    // someone else's document) — offer what the assistant can do instead.
+    if (opts.userId) {
+      const menu = [
+        { title: say('I can help with', 'Main inme madad kar sakta hoon', 'मैं इनमें मदद कर सकता हूँ'), icon: 'help-circle', items: [
+          { title: '💳 Next installment / pending dues', actions: [{ label: 'Ask', ask: 'When is my next installment due?' }] },
+          { title: '🏠 My property overview', actions: [{ label: 'Ask', ask: 'Show my property overview' }] },
+          { title: '📘 My booking docket', actions: [{ label: 'Ask', ask: 'Give me my booking docket' }] },
+          { title: '🧾 My transactions & receipts', actions: [{ label: 'Ask', ask: 'Show my transactions' }] },
+          { title: '🛎️ Book a service (doctor, electrician, cleaning…)', actions: [{ label: 'Ask', ask: 'Show services I can book' }] },
+          { title: '⏰ How to set a reminder', actions: [{ label: 'Ask', ask: 'How do I set a reminder?' }] },
+        ] },
+      ];
+      const answer = say(
+        "Sorry, I didn't fully get that. Could you say it a little differently? Or pick one of these 👇",
+        'Maaf kijiye, main poori baat samajh nahi paya. Thoda alag tarike se poochiye, ya inme se chuniye 👇',
+        'माफ़ कीजिए, मैं पूरी बात नहीं समझ पाया। थोड़ा अलग तरीके से पूछिए, या इनमें से चुनिए 👇',
+      );
+      return { answer, sources, mode: 'menu', model: null, ms: null, cards: menu, ...meta };
+    }
+    // Admin test chat: stitch the most relevant chunk(s) into a simple reply.
     if (ctx.length) {
       return { answer: ctx[0].text, sources: ctx.map(c => c.sourceTitle), mode: 'retrieval-only', model: null, ms: null, ...meta };
     }

@@ -2,6 +2,7 @@ const express = require('express');
 const Joi = require('joi');
 const validate = require('../middleware/validate');
 const { requireAuth } = require('../middleware/auth');
+const { limits } = require('../middleware/security');
 const authController = require('../controllers/authController');
 
 const router = express.Router();
@@ -12,12 +13,14 @@ const mobileSchema = Joi.string().pattern(/^[6-9]\d{9}$/).required().messages({
 
 router.post(
   '/send-otp',
+  limits.otpSendIp, limits.otpSendId,
   validate({ body: Joi.object({ mobile: mobileSchema }) }),
   authController.sendOtp,
 );
 
 router.post(
   '/verify-otp',
+  limits.otpVerifyIp, limits.otpVerifyId,
   validate({
     body: Joi.object({
       mobile: mobileSchema,
@@ -28,14 +31,18 @@ router.post(
 );
 
 // ----- Email OTP (Task 4) -----
-const emailSchema = Joi.string().email().required();
-router.post('/email/send-otp', validate({ body: Joi.object({ email: emailSchema }) }), authController.sendEmailOtp);
+const emailSchema = Joi.string().email().max(180).required();
+router.post('/email/send-otp', limits.otpSendIp, limits.otpSendId, validate({ body: Joi.object({ email: emailSchema }) }), authController.sendEmailOtp);
 router.post(
   '/email/verify-otp',
+  limits.otpVerifyIp, limits.otpVerifyId,
   validate({ body: Joi.object({ email: emailSchema, otp: Joi.string().pattern(/^\d{6}$/).required() }) }),
   authController.verifyEmailOtp,
 );
 
 router.get('/me', requireAuth, authController.me);
+router.post('/logout', requireAuth, authController.logout);
+router.get('/download-ticket', requireAuth, authController.downloadTicket);
+router.post('/logout-all', requireAuth, authController.logoutAll);
 
 module.exports = router;

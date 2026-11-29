@@ -7,10 +7,10 @@ const ctrl = require('../../controllers/agentAiController');
 const router = express.Router();
 router.use(requireAgent());
 
-router.post('/chat', validate({
+router.post('/chat', require('../../middleware/security').limits.ai, validate({
   body: Joi.object({
     message: Joi.string().max(2000).required(),
-    history: Joi.array().items(Joi.object({ role: Joi.string(), content: Joi.string() })).default([]),
+    history: Joi.array().max(20).items(Joi.object({ role: Joi.string().valid('user', 'assistant'), content: Joi.string().max(4000) })).default([]),
   }),
 }), ctrl.chat);
 

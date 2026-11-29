@@ -183,6 +183,15 @@ exports.completeEsignature = asyncHandler(async (req, res) => {
   });
 
   if (status === 'signed' && !doc.signedAt) {
+    // Only a signing session this resident started for THIS document (within
+    // the last hour) can complete it — no marking documents signed directly.
+    const { pool } = require('../config/db');
+    const [[started]] = await pool.query(
+      `SELECT id FROM esignature_events WHERE document_id = ? AND user_id = ? AND envelope_id = ? AND status = 'initiated'
+         AND created_at > NOW() - INTERVAL 1 HOUR LIMIT 1`,
+      [doc.id, req.user.sub, String(envelopeId || '')],
+    ).catch(() => [[null]]);
+    if (!envelopeId || !started) throw new AppError('Signing session expired. Please start signing again.', 400);
     await BookingModel.markDocumentSigned({
       documentId: doc.id,
       userId: req.user.sub,

@@ -57,7 +57,7 @@ const createUserSchema = Joi.object({
   name: Joi.string().min(2).max(120).required(),
   email: Joi.string().email().required(),
   mobile: phoneSchema.required(),
-  profilePhoto: Joi.string().uri().allow('', null).max(500),
+  profilePhoto: Joi.string().uri({ scheme: ['https', 'http'] }).allow('', null).max(500),
   addressLine: Joi.string().allow('', null).max(250),
   city: Joi.string().allow('', null).max(80),
   state: Joi.string().allow('', null).max(80),
@@ -69,7 +69,7 @@ const updateUserSchema = Joi.object({
   name: Joi.string().min(2).max(120),
   email: Joi.string().email(),
   mobile: phoneSchema,
-  profilePhoto: Joi.string().uri().allow('', null).max(500),
+  profilePhoto: Joi.string().uri({ scheme: ['https', 'http'] }).allow('', null).max(500),
   addressLine: Joi.string().allow('', null).max(250),
   city: Joi.string().allow('', null).max(80),
   state: Joi.string().allow('', null).max(80),
@@ -99,7 +99,7 @@ router.get('/:id/bookings', requireAdmin(), ctrl.bookings);
 {
   const multer = require('multer');
   const mailUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 5 } });
-  router.post('/:id/email', requireAdmin(), mailUpload.array('files', 5), async (req, res, next) => {
+  router.post('/:id/email', requireAdmin(), require('../../middleware/security').limits.upload, mailUpload.array('files', 5), require('../../utils/fileSniff').uploadGuard(['image', 'pdf', 'video', 'office', 'text']), async (req, res, next) => {
     try {
       const { pool } = require('../../config/db');
       const hub = require('../../services/notifyHub');

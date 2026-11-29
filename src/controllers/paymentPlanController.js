@@ -107,6 +107,9 @@ exports.verify = asyncHandler(async (req, res) => {
   if (!order) throw new AppError('Order not found', 404);
   if (order.user_id !== req.user.sub) throw new AppError('Not your order', 403);
 
+  if (config.env === 'production' && !(config.cashfree.appId && config.cashfree.secretKey && order.cashfree_order_id)) {
+    throw new AppError('Payment could not be verified. Please contact the office.', 409);
+  }
   let cfStatus = 'PAID';
   if (config.cashfree.appId && config.cashfree.secretKey && order.cashfree_order_id) {
     try {

@@ -225,7 +225,7 @@ const PaymentModel = {
            failure_reason = COALESCE(?, failure_reason),
            raw_response  = COALESCE(?, raw_response),
            paid_at = CASE WHEN ? = 'paid' THEN COALESCE(paid_at, NOW()) ELSE paid_at END
-       WHERE order_id = ?`,
+       WHERE order_id = ? AND status <> 'paid'`, // a late/out-of-order event never un-pays an order
       [
         status,
         gatewayTxnId || null,
@@ -237,17 +237,35 @@ const PaymentModel = {
     );
   },
 
+  // Idempotent: one gateway order = one payments row, however many times the
+  // app's verify call and Cashfree's webhook retries arrive (they used to add
+  // a row each time, so a part payment could be counted twice into "paid").
   async recordPayment({
     bookingPk, installmentId, txnId, cashfreeOrderId, amount, method, remarks,
   }) {
-    const [r] = await pool.query(
-      `INSERT INTO payments
-        (booking_id, installment_id, txn_id, cashfree_order_id,
-         amount, method, status, paid_at, remarks)
-       VALUES (?, ?, ?, ?, ?, ?, 'success', NOW(), ?)`,
-      [bookingPk, installmentId || null, txnId, cashfreeOrderId || null,
-       amount, method, remarks || null],
-    );
+    const conn = await pool.getConnection();
+    let r;
+    try {
+      await conn.beginTransaction();
+      // Serialise concurrent recorders of the same order on its order row.
+      await conn.query('SELECT id FROM payment_orders WHERE order_id = ? FOR UPDATE', [txnId]);
+      const [dup] = await conn.query('SELECT id FROM payments WHERE txn_id = ? LIMIT 1', [txnId]);
+      if (dup[0]) { await conn.commit(); return dup[0].id; }
+      [r] = await conn.query(
+        `INSERT INTO payments
+          (booking_id, installment_id, txn_id, cashfree_order_id,
+           amount, method, status, paid_at, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, 'success', NOW(), ?)`,
+        [bookingPk, installmentId || null, txnId, cashfreeOrderId || null,
+         amount, method, remarks || null],
+      );
+      await conn.commit();
+    } catch (e) {
+      try { await conn.rollback(); } catch (_) { /* ignore */ }
+      throw e;
+    } finally {
+      conn.release();
+    }
 
     // If the payment fully covers the installment, mark it paid.
     if (installmentId) {
@@ -286,8 +304,9 @@ const PaymentModel = {
         (event_type, cashfree_order_id, signature_valid, payload, processed_at, process_error)
        VALUES (?, ?, ?, ?, ?, ?)`,
       [
-        eventType, cashfreeOrderId || null, signatureValid ? 1 : 0,
-        JSON.stringify(payload),
+        String(eventType || '').slice(0, 64), cashfreeOrderId ? String(cashfreeOrderId).slice(0, 120) : null, signatureValid ? 1 : 0,
+        // Unsigned junk is kept only as a short sample, so it can't fill the DB.
+        signatureValid ? JSON.stringify(payload) : JSON.stringify(payload).slice(0, 2000),
         processError ? null : new Date(),
         processError || null,
       ],

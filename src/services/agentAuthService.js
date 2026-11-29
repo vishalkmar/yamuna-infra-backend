@@ -4,6 +4,9 @@ const AgentActivityModel = require('../models/AgentActivityModel');
 const AmsSettings = require('../models/AmsSettingsModel');
 const AppError = require('../utils/AppError');
 const { signAgentToken } = require('../middleware/requireAgent');
+const sessions = require('./authSessions');
+
+const DUMMY_HASH = '$2a$10$CwTycUXWue0Thq9StjUM0uJ8.ZpQTxkC6r1Ce.TO1WZo9oHrL3j2u';
 
 function publicAgent(row) {
   return { id: row.id, name: row.name, email: row.email, status: row.status };
@@ -14,10 +17,9 @@ function publicAgent(row) {
 // wrong-password share one generic message to avoid account enumeration).
 async function login(email, password) {
   const agent = await AgentModel.findByEmail(String(email).toLowerCase().trim());
-  if (!agent) throw new AppError('Invalid email or password', 401);
-
-  const ok = await bcrypt.compare(password, agent.password_hash);
-  if (!ok) throw new AppError('Invalid email or password', 401);
+  // Same work and same answer whether or not the email exists (no enumeration).
+  const ok = await bcrypt.compare(String(password), agent ? agent.password_hash : DUMMY_HASH);
+  if (!agent || !ok) throw new AppError('Invalid email or password', 401);
 
   if (agent.status === 'pending') {
     throw new AppError('Your account is pending admin approval.', 403);
@@ -35,7 +37,8 @@ async function login(email, password) {
   await AgentModel.touchLastLogin(agent.id);
   AgentActivityModel.record({ agentId: agent.id, action: 'LOGIN', entity: 'auth', path: '/api/agent/auth/login', statusCode: 200 });
   const token = signAgentToken({ sub: agent.id, name: agent.name, email: agent.email });
-  return { token, agent: publicAgent(agent) };
+  const payload = await sessions.verify('agent', token);
+  return { token, payload, csrfToken: sessions.csrfFor(payload), agent: publicAgent(agent) };
 }
 
 // Self-registration → creates a 'pending' agent. They cannot log in until an
@@ -45,12 +48,11 @@ async function register(d) {
     throw new AppError('Self-registration is disabled. Contact the office to be added.', 403);
   }
   const email = String(d.email).toLowerCase().trim();
-  if (await AgentModel.emailExists(email)) {
-    throw new AppError('An agent with this email already exists', 409);
-  }
-  const passwordHash = await bcrypt.hash(d.password, 10);
+  // Don't reveal whether an email is already registered: same answer either way.
+  if (await AgentModel.emailExists(email)) return { status: 'pending' };
+  const passwordHash = await bcrypt.hash(d.password, 12);
   const { id } = await AgentModel.create({ ...d, email, passwordHash });
-  return { id, status: 'pending' };
+  return { status: 'pending' };
 }
 
 async function me(agentId) {
@@ -64,8 +66,10 @@ async function changePassword(agentId, currentPassword, newPassword) {
   if (!row) throw new AppError('Agent not found', 404);
   const ok = await bcrypt.compare(currentPassword, row.password_hash);
   if (!ok) throw new AppError('Current password is incorrect', 400);
-  const hash = await bcrypt.hash(newPassword, 10);
+  if (currentPassword === newPassword) throw new AppError('New password must be different', 400);
+  const hash = await bcrypt.hash(newPassword, 12);
   await AgentModel.updatePasswordHash(agentId, hash);
+  await sessions.revokeAll('agent', agentId); // other devices / stolen tokens end now
   return { changed: true };
 }
 

@@ -13,10 +13,7 @@ exports.list = asyncHandler(async (req, res) =>
 exports.stats = asyncHandler(async (req, res) => success(res, await M.stats()));
 
 // GET /api/admin/bookings/export.csv — sales report (3.8).
-const csvCell = v => {
-  const s = v == null ? '' : String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
+const { csvCell } = require('../utils/csv'); // formula-injection safe
 exports.exportCsv = asyncHandler(async (req, res) => {
   const rows = await M.listAll({
     status: req.query.status, agentId: req.query.agentId,

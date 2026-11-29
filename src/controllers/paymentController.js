@@ -71,6 +71,10 @@ exports.getLedger = asyncHandler(async (req, res) => {
 exports.initiate = asyncHandler(async (req, res) => {
   const { bookingId, installmentId, amount, mode, remarks } = req.body;
 
+  // Only an owner of this booking may pay into it (and learn that it exists).
+  if (!(await require('../models/BookingModel').isOwner(bookingId, req.user.sub))) {
+    throw new AppError('Installment not found for this booking', 404);
+  }
   // Validate against the actual installment so a client can't initiate
   // a payment for some other amount.
   const inst = await PaymentModel.getInstallmentById(bookingId, installmentId);
@@ -167,8 +171,12 @@ exports.verify = asyncHandler(async (req, res) => {
   if (!order) throw new AppError('Order not found', 404);
   if (order.user_id !== req.user.sub) throw new AppError('Not your order', 403);
 
-  // If we have real Cashfree creds, query the gateway. Otherwise (dev),
-  // mark the order paid so the UI flow can be exercised.
+  // If we have real Cashfree creds, query the gateway. Otherwise (dev only),
+  // mark the order paid so the UI flow can be exercised. Production never
+  // trusts an order it can't confirm with the gateway.
+  if (config.env === 'production' && !(config.cashfree.appId && config.cashfree.secretKey && order.cashfree_order_id)) {
+    throw new AppError('Payment could not be verified. Please contact the office.', 409);
+  }
   let cashfreeStatus = 'PAID';
   let raw = null;
   if (config.cashfree.appId && config.cashfree.secretKey && order.cashfree_order_id) {
@@ -225,7 +233,8 @@ exports.verify = asyncHandler(async (req, res) => {
 exports.webhook = asyncHandler(async (req, res) => {
   const timestamp = req.headers['x-webhook-timestamp'];
   const signature = req.headers['x-webhook-signature'];
-  const rawBody = req.rawBody || JSON.stringify(req.body);
+  // Only the exact received bytes can be verified — never a re-serialised body.
+  const rawBody = req.rawBody || null;
 
   const signatureValid = cashfree.verifyWebhookSignature({
     timestamp, rawBody, signature,
@@ -318,9 +327,13 @@ exports.webhook = asyncHandler(async (req, res) => {
 // GET /payment/sandbox-checkout — a tiny inline "fake checkout" page so the
 // WebView flow is demoable when no real Cashfree creds are configured.
 exports.sandboxCheckout = (req, res) => {
-  const { order_id: orderId } = req.query;
-  const successUrl = `${config.app.baseUrl}/api/payment/return?order_id=${orderId}&status=PAID`;
-  const cancelUrl = `${config.app.baseUrl}/api/payment/return?order_id=${orderId}&status=CANCELLED`;
+  // Dev-only page: never served in production, and every echoed value escaped.
+  if (config.env === 'production') return res.status(404).json({ success: false, message: 'Not found' });
+  const { esc } = require('../services/checkoutPage');
+  const raw = String(req.query.order_id || '').slice(0, 80);
+  const orderId = esc(raw);
+  const successUrl = esc(`${config.app.baseUrl}/api/payment/return?order_id=${encodeURIComponent(raw)}&status=PAID`);
+  const cancelUrl = esc(`${config.app.baseUrl}/api/payment/return?order_id=${encodeURIComponent(raw)}&status=CANCELLED`);
   res.set('Content-Type', 'text/html');
   res.send(`<!doctype html><html><body style="font-family:system-ui;padding:24px;background:#f7f8fb;">
     <h2 style="color:#2E4374;">Sandbox Checkout</h2>

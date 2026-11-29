@@ -37,10 +37,7 @@ exports.assign = asyncHandler(async (req, res) => {
 
 exports.stats = asyncHandler(async (req, res) => success(res, await M.stats()));
 
-const csvCell = v => {
-  const s = v == null ? '' : String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
+const { csvCell } = require('../utils/csv'); // formula-injection safe
 exports.exportCsv = asyncHandler(async (req, res) => {
   const rows = await M.listAll({
     search: req.query.search, stage: req.query.stage, agentId: req.query.agentId,

@@ -5,7 +5,7 @@ const cashfree = require('../src/services/cashfreeService');
 
 describe('verifyWebhookSignature', () => {
   const secret = 'test_secret_xyz';
-  const ts = '1780000000';
+  const ts = String(Math.floor(Date.now() / 1000)); // fresh — old ones are replay-rejected
   const body = JSON.stringify({ type: 'PAYMENT_SUCCESS_WEBHOOK', data: { x: 1 } });
   const goodSig = crypto.createHmac('sha256', secret).update(ts + body).digest('base64');
 
@@ -43,6 +43,12 @@ describe('verifyWebhookSignature', () => {
     expect(cashfree.verifyWebhookSignature({ timestamp: ts, rawBody: body, signature: '', secret })).toBe(false);
     expect(cashfree.verifyWebhookSignature({ timestamp: '', rawBody: body, signature: goodSig, secret })).toBe(false);
     expect(cashfree.verifyWebhookSignature({ timestamp: ts, rawBody: '', signature: goodSig, secret })).toBe(false);
+  });
+
+  it('rejects a correctly signed but stale webhook (replay)', () => {
+    const old = String(Math.floor(Date.now() / 1000) - 3600);
+    const sig = crypto.createHmac('sha256', secret).update(old + body).digest('base64');
+    expect(cashfree.verifyWebhookSignature({ timestamp: old, rawBody: body, signature: sig, secret })).toBe(false);
   });
 
   it('works when rawBody is a Buffer', () => {

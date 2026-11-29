@@ -9,7 +9,7 @@ const router = express.Router();
 router.use(requireAuth);
 
 const attachment = Joi.object({
-  url:      Joi.string().max(500).required(),
+  url:      Joi.string().max(500).pattern(new RegExp('^(https?:|/files/)', 'i')) /* no javascript: links */.required(),
   kind:     Joi.string().valid('image', 'document').default('image'),
   fileSize: Joi.string().max(20).allow('', null),
 });

@@ -2,17 +2,17 @@
 // blast radius: the fixed code must work for that one resident and for nobody
 // else, and it must stay off entirely when DEMO_LOGIN_OTP is unset.
 
-const DEMO_EMAIL = 'playstore.review@yamunainfra.com';
-const DEMO_MOBILE = '9000000001';
-const DEMO_OTP = '181948';
+const DEMO_EMAIL = 'store.review@example.test';
+const DEMO_MOBILE = '9000000000';
+const DEMO_OTP = '424242';
 
 const demoUser = {
   id: 99, mobile: DEMO_MOBILE, name: 'Play Store Review',
   email: DEMO_EMAIL, is_active: 1, primary_booking_id: null,
 };
 const realUser = {
-  id: 20, mobile: '9540792427', name: 'Vishal kumar',
-  email: 'vk722413@gmail.com', is_active: 1, primary_booking_id: null,
+  id: 20, mobile: '9876500000', name: 'Test Resident',
+  email: 'resident@example.test', is_active: 1, primary_booking_id: null,
 };
 
 // Load authService with a given demo config and fully mocked collaborators.
@@ -56,7 +56,7 @@ describe('store-review account — email login', () => {
 
   it('is case-insensitive on the address, like the normal flow', async () => {
     const { auth } = load();
-    const r = await auth.verifyEmailOtp('PlayStore.Review@YamunaInfra.com', DEMO_OTP);
+    const r = await auth.verifyEmailOtp('Store.Review@Example.Test', DEMO_OTP);
     expect(r.user.id).toBe(99);
   });
 
@@ -68,7 +68,7 @@ describe('store-review account — email login', () => {
 
   it('rejects a wrong code for the review account', async () => {
     const { auth } = load();
-    await expect(auth.verifyEmailOtp(DEMO_EMAIL, '000000')).rejects.toThrow(/expired or not requested/i);
+    await expect(auth.verifyEmailOtp(DEMO_EMAIL, '000000')).rejects.toThrow(/invalid, expired or not requested/i);
   });
 });
 
@@ -91,12 +91,12 @@ describe('blast radius', () => {
   // The whole point: the fixed code must not become a master key.
   it('does not let the fixed code log in a different resident by email', async () => {
     const { auth } = load();
-    await expect(auth.verifyEmailOtp(realUser.email, DEMO_OTP)).rejects.toThrow(/expired or not requested/i);
+    await expect(auth.verifyEmailOtp(realUser.email, DEMO_OTP)).rejects.toThrow(/invalid, expired or not requested/i);
   });
 
   it('does not let the fixed code log in a different resident by mobile', async () => {
     const { auth } = load();
-    await expect(auth.verifyOtp(realUser.mobile, DEMO_OTP)).rejects.toThrow(/expired or not requested/i);
+    await expect(auth.verifyOtp(realUser.mobile, DEMO_OTP)).rejects.toThrow(/invalid, expired or not requested/i);
   });
 
   it('still delivers a real OTP to ordinary accounts', async () => {
@@ -107,7 +107,7 @@ describe('blast radius', () => {
 
   it('is disabled entirely when DEMO_LOGIN_OTP is unset', async () => {
     const { auth, sendEmail } = load({ otp: '' });
-    await expect(auth.verifyEmailOtp(DEMO_EMAIL, DEMO_OTP)).rejects.toThrow(/expired or not requested/i);
+    await expect(auth.verifyEmailOtp(DEMO_EMAIL, DEMO_OTP)).rejects.toThrow(/invalid, expired or not requested/i);
     await auth.sendEmailOtp(DEMO_EMAIL);
     expect(sendEmail).toHaveBeenCalledTimes(1); // falls back to a real delivered OTP
   });

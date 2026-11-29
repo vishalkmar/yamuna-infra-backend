@@ -140,6 +140,11 @@ function verifyWebhookSignature({ timestamp, rawBody, signature, secret }) {
   if (!timestamp || !rawBody || !signature) return false;
   const key = secret || cfg.webhookSecret;
   if (!key) return false;
+  // Replay protection: the signed timestamp (ms or s) must be recent.
+  const ts = Number(timestamp);
+  if (!Number.isFinite(ts)) return false;
+  const ms = ts < 1e12 ? ts * 1000 : ts;
+  if (Math.abs(Date.now() - ms) > 10 * 60 * 1000) return false;
 
   const payload = timestamp + (Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody));
   const expected = crypto.createHmac('sha256', key).update(payload).digest('base64');

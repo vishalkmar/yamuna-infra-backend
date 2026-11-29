@@ -11,7 +11,7 @@ const DOC_TYPES = ['agreement', 'docket', 'cost_sheet', 'payment_receipt', 'kyc'
 const docBody = Joi.object({
   docType: Joi.string().valid(...DOC_TYPES).default('other'),
   label: Joi.string().max(160).allow('', null),
-  url: Joi.string().max(500).required(),
+  url: Joi.string().max(500).pattern(new RegExp('^(https?:|/files/)', 'i')) /* no javascript: links */.required(),
 });
 
 router.get('/', requireAdmin(), ctrl.list);

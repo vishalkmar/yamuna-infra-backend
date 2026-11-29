@@ -88,7 +88,7 @@ companion.delete(
 const ai = express.Router();
 ai.use(requireAuth);
 ai.get('/chat', companionController.chatHistory);
-ai.post('/chat', validate({ body: Joi.object({ message: Joi.string().min(1).max(1000).required() }) }), companionController.chat);
+ai.post('/chat', require('../middleware/security').limits.ai, validate({ body: Joi.object({ message: Joi.string().min(1).max(1000).required() }) }), companionController.chat);
 
 // ---- /spiritual ----
 const spiritual = express.Router();

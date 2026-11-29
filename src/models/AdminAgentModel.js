@@ -152,17 +152,21 @@ const AdminAgentModel = {
       `UPDATE agents SET status = ?, reject_reason = ? WHERE id = ?`,
       [status, reason || null, id],
     );
+    // Anything other than active ends the agent's open sessions immediately.
+    if (r.affectedRows > 0 && status !== 'active') await require('../services/authSessions').revokeAll('agent', id);
     return r.affectedRows > 0;
   },
 
   async resetPassword(id, newPassword) {
     const hash = await bcrypt.hash(newPassword, 10);
     const [r] = await pool.query(`UPDATE agents SET password_hash = ? WHERE id = ?`, [hash, id]);
+    if (r.affectedRows > 0) await require('../services/authSessions').revokeAll('agent', id);
     return r.affectedRows > 0;
   },
 
   async remove(id) {
     const [r] = await pool.query(`DELETE FROM agents WHERE id = ?`, [id]);
+    if (r.affectedRows > 0) await require('../services/authSessions').revokeAll('agent', id);
     return r.affectedRows > 0;
   },
 

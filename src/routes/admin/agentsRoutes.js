@@ -63,7 +63,7 @@ const DOC_TYPES = ['pan', 'aadhaar', 'gst', 'rera', 'cheque', 'agreement', 'phot
 const docBody = Joi.object({
   docType: Joi.string().valid(...DOC_TYPES).default('other'),
   label: Joi.string().max(140).allow('', null),
-  url: Joi.string().max(500).required(),
+  url: Joi.string().max(500).pattern(new RegExp('^(https?:|/files/)', 'i')) /* no javascript: links */.required(),
 });
 const docReviewBody = Joi.object({
   status: Joi.string().valid('approved', 'rejected').required(),

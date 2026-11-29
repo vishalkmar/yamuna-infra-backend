@@ -12,7 +12,7 @@ const body = Joi.object({
   category: Joi.string().max(80).allow('', null),
   title: Joi.string().max(180).required(),
   description: Joi.string().max(500).allow('', null),
-  url: Joi.string().max(500).required(),
+  url: Joi.string().max(500).pattern(new RegExp('^(https?:|/files/)', 'i')) /* no javascript: links */.required(),
   fileType: Joi.string().valid('pdf', 'image', 'video', 'doc', 'link').default('link'),
   thumbnailUrl: Joi.string().max(500).allow('', null),
   isActive: Joi.boolean().default(true),

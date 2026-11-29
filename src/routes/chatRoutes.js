@@ -5,6 +5,9 @@ const multer = require('multer');
 const { requireAuth } = require('../middleware/auth');
 const { requireAdmin } = require('../middleware/requireAdmin');
 const chat = require('../services/supportChat');
+const { uploadGuard } = require('../utils/fileSniff');
+const { limits } = require('../middleware/security');
+const guard = uploadGuard(['image', 'pdf', 'video', 'office', 'text']);
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -27,7 +30,7 @@ resident.get('/', wrap(async req => {
   return chat.messages(req.user.sub, { before: req.query.before });
 }));
 resident.get('/unread', wrap(async req => ({ count: await chat.unreadForUser(req.user.sub) })));
-resident.post('/', upload.array('files', 5), wrap(async req => chat.send(req.user.sub, { sender: 'user', body: req.body.body, files: req.files })));
+resident.post('/', limits.chat, limits.upload, upload.array('files', 5), guard, wrap(async req => chat.send(req.user.sub, { sender: 'user', body: req.body.body, files: req.files })));
 resident.post('/read', wrap(async req => ({ updated: await chat.markRead(req.user.sub, 'user') })));
 
 // ---------------- admin ----------------
@@ -38,7 +41,7 @@ admin.get('/conversations/:userId', requireAdmin(), wrap(async req => {
   await chat.markDelivered(req.params.userId, 'admin');
   return chat.messages(req.params.userId, { before: req.query.before });
 }));
-admin.post('/conversations/:userId', requireAdmin(), upload.array('files', 5), wrap(async req => chat.send(Number(req.params.userId), {
+admin.post('/conversations/:userId', requireAdmin(), limits.upload, upload.array('files', 5), guard, wrap(async req => chat.send(Number(req.params.userId), {
   sender: 'admin', adminName: req.admin?.name, body: req.body.body, files: req.files,
 })));
 admin.post('/conversations/:userId/read', requireAdmin(), wrap(async req => ({ updated: await chat.markRead(req.params.userId, 'admin') })));

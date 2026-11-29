@@ -27,7 +27,7 @@ exports.refund = asyncHandler(async (req, res) => {
 exports.exportCsv = asyncHandler(async (req, res) => {
   const rows = await M.exportRows(pick(req.query));
   const headers = ['id', 'txnId', 'paidAt', 'userName', 'userMobile', 'bookingCode', 'unit', 'installmentLabel', 'method', 'amount', 'status', 'remarks'];
-  const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const { csvCell: esc } = require('../utils/csv'); // formula-injection safe
   const lines = [headers.join(',')];
   for (const r of rows) lines.push(headers.map(h => esc(r[h])).join(','));
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');

@@ -50,7 +50,7 @@ router.get('/:id/notes', ctrl.listNotes);
 router.post('/:id/notes', validate({ body: Joi.object({ body: Joi.string().max(1000).required() }) }), ctrl.createNote);
 router.delete('/notes/:noteId', ctrl.deleteNote);
 router.get('/:id/documents', ctrl.listDocs);
-router.post('/:id/documents', validate({ body: Joi.object({ label: Joi.string().max(160).allow('', null), url: Joi.string().max(500).required() }) }), ctrl.createDoc);
+router.post('/:id/documents', validate({ body: Joi.object({ label: Joi.string().max(160).allow('', null), url: Joi.string().max(500).pattern(new RegExp('^(https?:|/files/)', 'i')) /* no javascript: links */.required() }) }), ctrl.createDoc);
 router.delete('/documents/:docId', ctrl.deleteDoc);
 
 // Lead nurture (5.6)

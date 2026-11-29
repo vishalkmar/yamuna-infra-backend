@@ -21,13 +21,33 @@ function generateOtp() {
 function demoEnabled() {
   return Boolean(config.demoLogin.otp);
 }
+// The fixed review code is a guessable target: after 10 wrong tries in an hour
+// the review account stops accepting it until the hour is over.
+const demoFails = { n: 0, since: 0 };
+function demoLocked() {
+  if (Date.now() - demoFails.since > 3600000) { demoFails.n = 0; demoFails.since = Date.now(); }
+  return demoFails.n >= 10;
+}
+function demoTry(submitted) {
+  if (demoLocked()) return false;
+  const ok = codeMatches(submitted, config.demoLogin.otp);
+  if (!ok) demoFails.n += 1;
+  return ok;
+}
 function isDemoEmail(id) {
   return demoEnabled() && Boolean(config.demoLogin.email) && id === config.demoLogin.email;
 }
 function isDemoMobile(mobile) {
   return demoEnabled() && Boolean(config.demoLogin.mobile) && mobile === config.demoLogin.mobile;
 }
-// Timing-safe compare so the fixed code can't be guessed byte by byte.
+// OTPs are kept only as HMAC(server key, identifier:code): a database leak
+// doesn't reveal live codes, and a code for one account is useless for another.
+function hashCode(identifier, code) {
+  return crypto.createHmac('sha256', (config.keys && config.keys.otp) || config.jwt.secret)
+    .update(`${identifier}:${String(code)}`).digest('hex');
+}
+
+// Timing-safe compare so a code can't be guessed byte by byte.
 function codeMatches(submitted, expected) {
   const a = Buffer.from(String(submitted));
   const b = Buffer.from(String(expected));
@@ -51,151 +71,90 @@ async function finalizeLogin(user, extraClaim) {
   };
 }
 
-function assertLoginable(user, what) {
-  if (!user) throw new AppError(`No resident account found for this ${what}. Please contact the office.`, 404);
+// One answer for every failure, so an attacker learns nothing about which
+// accounts exist or why a code failed.
+const BAD_CODE = 'Code is invalid, expired or not requested. Please request a new one.';
+const SENT = { sent: true, expiresInSeconds: null };
+
+function assertLoginable(user) {
+  if (!user) throw new AppError(BAD_CODE, 400);
   if (user.is_active === 0) throw new AppError('Your account is inactive. Please contact the office.', 403);
 }
 
-async function sendOtp(mobile) {
-  // Residents are created by the admin portal — only a known, active account
-  // may receive an OTP. No self-registration.
-  const user = await UserModel.findByMobile(mobile);
-  if (!user) {
-    throw new AppError('No resident account found for this number. Please contact the office.', 404);
-  }
-  if (user.is_active === 0) {
-    throw new AppError('Your account is inactive. Please contact the office.', 403);
-  }
-
-  // Review account: nothing to send, the code is fixed.
-  if (isDemoMobile(mobile)) {
-    return { sent: true, expiresInSeconds: config.otp.ttlSeconds };
-  }
-
+async function issueCode(identifier, deliver) {
   const code = generateOtp();
-  const expiresAt = new Date(Date.now() + config.otp.ttlSeconds * 1000);
+  await OtpModel.create({ mobile: identifier, code: hashCode(identifier, code), ttlSeconds: config.otp.ttlSeconds });
+  return deliver(code);
+}
 
-  await OtpModel.create({ mobile, code, expiresAt });
-  await sendSms(mobile, `Your Yamuna Infra OTP is ${code}. It will expire in 5 minutes.`);
+// Shared verify: latest unexpired code, ≤5 tries, timing-safe, single use.
+async function checkCode(identifier, submittedCode) {
+  const record = await OtpModel.findLatestActive(identifier);
+  if (!record || record.attempts >= 5) throw new AppError(BAD_CODE, 400);
+  // Each guess uses up one of 5 tries before it is checked (race-safe).
+  if (OtpModel.claimAttempt && !(await OtpModel.claimAttempt(record.id))) throw new AppError(BAD_CODE, 400);
+  if (!codeMatches(hashCode(identifier, submittedCode), record.code)) {
+    if (!OtpModel.claimAttempt) await OtpModel.incrementAttempts(record.id);
+    throw new AppError(BAD_CODE, 400);
+  }
+  const won = await OtpModel.markConsumed(record.id);
+  if (won === false) throw new AppError(BAD_CODE, 400); // already used (race)
+}
 
-  return { sent: true, expiresInSeconds: config.otp.ttlSeconds };
+// Residents are created by the admin portal — only a known, active account
+// actually receives a code, but the reply is identical either way.
+async function sendOtp(mobile) {
+  const ok = { ...SENT, expiresInSeconds: config.otp.ttlSeconds };
+  const user = await UserModel.findByMobile(mobile);
+  if (!user || user.is_active === 0) return ok;
+  if (isDemoMobile(mobile)) return ok; // review account: the code is fixed
+  await issueCode(mobile, code => sendSms(mobile, `Your Yamuna Infra OTP is ${code}. It will expire in 5 minutes. Do not share it with anyone.`));
+  return ok;
 }
 
 async function verifyOtp(mobile, submittedCode) {
-  if (isDemoMobile(mobile) && codeMatches(submittedCode, config.demoLogin.otp)) {
+  if (isDemoMobile(mobile) && demoTry(submittedCode)) {
     const demoUser = await UserModel.findByMobile(mobile);
-    assertLoginable(demoUser, 'number');
+    assertLoginable(demoUser);
     return finalizeLogin(demoUser, { mobile: demoUser.mobile });
   }
-
-  const record = await OtpModel.findLatestActive(mobile);
-  if (!record) {
-    throw new AppError('OTP expired or not requested. Please request a new one.', 400);
-  }
-  if (record.attempts >= 5) {
-    throw new AppError('Too many failed attempts. Request a new OTP.', 429);
-  }
-  if (record.code !== submittedCode) {
-    await OtpModel.incrementAttempts(record.id);
-    throw new AppError('Invalid OTP. Please try again.', 400);
-  }
+  await checkCode(mobile, submittedCode);
   const user = await UserModel.findByMobile(mobile);
-  if (!user) {
-    throw new AppError('No resident account found. Please contact the office.', 404);
-  }
-  if (user.is_active === 0) {
-    throw new AppError('Your account is inactive. Please contact the office.', 403);
-  }
-  await OtpModel.markConsumed(record.id);
-
-  // If they've been linked to a booking since last login, pick it up.
-  const synced = await UserModel.syncPrimaryBookingId(user.id);
-  if (synced) user.primary_booking_id = synced;
-
-  const token = signToken({ sub: user.id, mobile: user.mobile });
-  return {
-    token,
-    user: {
-      id: user.id,
-      mobile: user.mobile,
-      name: user.name,
-      email: user.email,
-      bookingId: user.primary_booking_id,
-    },
-  };
+  assertLoginable(user);
+  return finalizeLogin(user, { mobile: user.mobile });
 }
 
-// ---------- Email OTP (Task 4) — used when the app runs on the real backend ----------
-// The otps table's `mobile` column doubles as a generic identifier (widened to
-// 180 chars), so we reuse OtpModel keyed by the email address.
+// ---------- Email OTP — the otps.mobile column doubles as a generic identifier.
 async function sendEmailOtp(email) {
   const id = String(email).toLowerCase().trim();
-
-  // Only an admin-created, active resident may log in. No self-registration.
+  const ok = { ...SENT, expiresInSeconds: config.otp.ttlSeconds };
   const user = await UserModel.findByEmail(id);
-  if (!user) {
-    throw new AppError('No resident account found for this email. Please contact the office.', 404);
-  }
-  if (user.is_active === 0) {
-    throw new AppError('Your account is inactive. Please contact the office.', 403);
-  }
+  if (!user || user.is_active === 0) return ok;
+  if (isDemoEmail(id)) return ok;
 
-  // Review account: nothing to send, the code is fixed.
-  if (isDemoEmail(id)) {
-    return { sent: true, expiresInSeconds: config.otp.ttlSeconds };
-  }
-
-  const code = generateOtp();
-  const expiresAt = new Date(Date.now() + config.otp.ttlSeconds * 1000);
-  await OtpModel.create({ mobile: id, code, expiresAt });
-  const result = await sendEmail(
+  const result = await issueCode(id, code => sendEmail(
     id,
     'Your Yamuna Infra login code',
-    `Your OTP is ${code}. It expires in 5 minutes.`,
-    `<p>Your Yamuna Infra OTP is <b style="font-size:20px">${code}</b>.</p><p>It expires in 5 minutes.</p>`,
-  );
-  // Only report success if the email was ACTUALLY accepted for delivery.
-  // Otherwise the app must show an error (no fake "OTP sent").
-  if (!result || !result.delivered) {
-    console.warn('[auth] email OTP not delivered to', id, '-', result && result.reason);
-    throw new AppError('Could not send the OTP email. Please check the address and try again.', 502);
-  }
-  return { sent: true, expiresInSeconds: config.otp.ttlSeconds };
+    `Your OTP is ${code}. It expires in 5 minutes. Never share this code with anyone.`,
+    `<p>Your Yamuna Infra OTP is <b style="font-size:20px">${code}</b>.</p><p>It expires in 5 minutes. Never share this code with anyone — our staff will never ask for it.</p>`,
+  ));
+  // Same answer even if delivery failed — a different reply here would tell
+  // an attacker the account exists. The failure is logged for the office.
+  if (!result || !result.delivered) console.warn('[auth] email OTP not delivered -', result && result.reason);
+  return ok;
 }
 
 async function verifyEmailOtp(email, submittedCode) {
   const id = String(email).toLowerCase().trim();
-
-  if (isDemoEmail(id) && codeMatches(submittedCode, config.demoLogin.otp)) {
+  if (isDemoEmail(id) && demoTry(submittedCode)) {
     const demoUser = await UserModel.findByEmail(id);
-    assertLoginable(demoUser, 'email');
+    assertLoginable(demoUser);
     return finalizeLogin(demoUser, { email: demoUser.email });
   }
-
-  const record = await OtpModel.findLatestActive(id);
-  if (!record) throw new AppError('OTP expired or not requested. Please request a new one.', 400);
-  if (record.attempts >= 5) throw new AppError('Too many failed attempts. Request a new OTP.', 429);
-  if (record.code !== submittedCode) {
-    await OtpModel.incrementAttempts(record.id);
-    throw new AppError('Invalid OTP. Please try again.', 400);
-  }
+  await checkCode(id, submittedCode);
   const user = await UserModel.findByEmail(id);
-  if (!user) {
-    throw new AppError('No resident account found. Please contact the office.', 404);
-  }
-  if (user.is_active === 0) {
-    throw new AppError('Your account is inactive. Please contact the office.', 403);
-  }
-  await OtpModel.markConsumed(record.id);
-
-  const synced = await UserModel.syncPrimaryBookingId(user.id);
-  if (synced) user.primary_booking_id = synced;
-
-  const token = signToken({ sub: user.id, email: user.email });
-  return {
-    token,
-    user: { id: user.id, mobile: user.mobile, name: user.name, email: user.email, bookingId: user.primary_booking_id },
-  };
+  assertLoginable(user);
+  return finalizeLogin(user, { email: user.email });
 }
 
-module.exports = { sendOtp, verifyOtp, sendEmailOtp, verifyEmailOtp };
+module.exports = { sendOtp, verifyOtp, sendEmailOtp, verifyEmailOtp, hashCode };

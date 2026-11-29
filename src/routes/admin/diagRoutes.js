@@ -9,8 +9,12 @@ const router = express.Router();
 // Sends a test email and returns the RAW result (delivered + reason) + timing,
 // so we can see the actual SMTP error from the host (e.g. connection timeout =
 // the host blocks the SMTP port, vs invalid-login = credential issue).
-router.get('/email', requireAdmin(), async (req, res) => {
-  const to = req.query.to || config.smtp.user;
+// Superadmin only, and only to the signed-in admin's own address — never an
+// arbitrary recipient (that would make it an open mail relay).
+router.get('/email', requireAdmin('superadmin'), require('../../middleware/security').limits.otpSendIp, async (req, res) => {
+  const me = await require('../../models/AdminModel').findById(req.admin.sub);
+  const to = me && me.email;
+  if (!to) return res.status(400).json({ success: false, message: 'No email on your account' });
   const t0 = Date.now();
   const result = await sendEmail(
     to,
@@ -23,8 +27,7 @@ router.get('/email', requireAdmin(), async (req, res) => {
     to,
     ms: Date.now() - t0,
     transport: config.brevo.apiKey ? 'brevo' : 'smtp',
-    brevoKeySet: !!config.brevo.apiKey,
-    result,
+    result: { delivered: !!(result && result.delivered) },
   });
 });
 

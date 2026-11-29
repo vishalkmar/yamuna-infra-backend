@@ -13,9 +13,10 @@ function esc(s) {
 
 // Public origin of this API (Render sits behind a proxy).
 function publicOrigin(req) {
-  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
-  const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
-  return `${proto}://${host}`;
+  // Host as routed by Render (it only forwards requests for our own domain).
+  // X-Forwarded-Host is client-controlled and deliberately ignored.
+  const proto = req.protocol === 'http' && !/^(localhost|127.0.0.1)(:|$)/.test(req.get('host') || '') ? 'https' : (req.protocol || 'https');
+  return `${proto}://${req.get('host') || ''}`;
 }
 
 function checkoutUrl(req, { orderId, sessionId, env }) {

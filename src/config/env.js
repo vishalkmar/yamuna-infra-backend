@@ -1,4 +1,5 @@
 require('dotenv').config();
+const crypto = require('crypto');
 
 const required = ['DB_HOST', 'DB_USER', 'DB_NAME', 'JWT_SECRET'];
 for (const key of required) {
@@ -7,8 +8,30 @@ for (const key of required) {
   }
 }
 
+const NODE_ENV = process.env.NODE_ENV || 'development';
+const IS_PROD = NODE_ENV === 'production';
+
+// JWT secrets: in production a missing or weak secret is a hard stop — a
+// guessable key lets anyone mint tokens. Dev keeps a fallback for convenience.
+const rawJwt = process.env.JWT_SECRET || '';
+if (IS_PROD && rawJwt.length < 32) {
+  throw new Error('[env] JWT_SECRET must be set to a random value of at least 32 characters in production');
+}
+const jwtSecret = rawJwt || 'dev-secret-change-me-dev-secret-change-me';
+function derive(label) {
+  return crypto.createHmac('sha256', jwtSecret).update(`yamuna:${label}`).digest('hex');
+}
+function domainSecret(envKey, label) {
+  const v = process.env[envKey] || '';
+  if (v && v !== rawJwt) {
+    if (IS_PROD && v.length < 32) throw new Error(`[env] ${envKey} must be at least 32 characters in production`);
+    return v;
+  }
+  return derive(`${label}-jwt`);
+}
+
 module.exports = {
-  env: process.env.NODE_ENV || 'development',
+  env: NODE_ENV,
   port: parseInt(process.env.PORT || '4000', 10),
 
   db: {
@@ -21,23 +44,29 @@ module.exports = {
   },
 
   jwt: {
-    secret: process.env.JWT_SECRET || 'dev-secret-change-me',
+    secret: jwtSecret,
     expiresIn: process.env.JWT_EXPIRES_IN || '7d',
   },
 
-  // Admin portal auth — separate from resident OTP tokens. Falls back to the
-  // resident JWT secret if a dedicated one isn't set.
+  // Admin portal auth — its own secret. When ADMIN_JWT_SECRET isn't set, a
+  // separate key is DERIVED from JWT_SECRET (never the same bytes), so a
+  // resident token can never verify as an admin token or vice versa.
   adminJwt: {
-    secret: process.env.ADMIN_JWT_SECRET || process.env.JWT_SECRET || 'dev-admin-secret-change-me',
+    secret: domainSecret('ADMIN_JWT_SECRET', 'admin'),
     expiresIn: process.env.ADMIN_JWT_EXPIRES_IN || '12h',
   },
 
-  // Agent portal auth (AMS) — a third, separate auth domain (`type:'agent'`) so
-  // resident / admin / agent tokens can never be confused. Falls back to the
-  // resident JWT secret if a dedicated one isn't set.
+  // Agent portal auth (AMS) — a third, separate auth domain (`type:'agent'`).
   agentJwt: {
-    secret: process.env.AGENT_JWT_SECRET || process.env.JWT_SECRET || 'dev-agent-secret-change-me',
+    secret: domainSecret('AGENT_JWT_SECRET', 'agent'),
     expiresIn: process.env.AGENT_JWT_EXPIRES_IN || '7d',
+  },
+
+  // Keys for OTP hashing / CSRF / TOTP-at-rest — derived, never sent anywhere.
+  keys: {
+    otp: derive('otp-hash'),
+    csrf: derive('csrf'),
+    totp: derive('totp-at-rest'),
   },
 
   otp: {

@@ -12,10 +12,7 @@ exports.funnel = asyncHandler(async (req, res) =>
 exports.perAgent = asyncHandler(async (req, res) =>
   success(res, await M.perAgent({ from: req.query.from, to: req.query.to })));
 
-const csvCell = v => {
-  const s = v == null ? '' : String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
+const { csvCell } = require('../utils/csv'); // formula-injection safe
 exports.exportCsv = asyncHandler(async (req, res) => {
   const rows = await M.perAgent({ from: req.query.from, to: req.query.to });
   const header = ['Agent', 'Company', 'Leads', 'Visits', 'Bookings', 'Approved', 'Conversion %', 'Deal value', 'Commission'];

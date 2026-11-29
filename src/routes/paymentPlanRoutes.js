@@ -1,17 +1,11 @@
 const express = require('express');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requireAuthOrTicket } = require('../middleware/auth');
 const ctrl = require('../controllers/paymentPlanController');
 
 const router = express.Router();
 
-// Allow the JWT to arrive as ?token= for the PDF link (so the app can open the
-// statement directly in the device browser, which can't send an auth header).
-function authHeaderOrQuery(req, res, next) {
-  if (!req.headers.authorization && req.query.token) {
-    req.headers.authorization = `Bearer ${req.query.token}`;
-  }
-  return requireAuth(req, res, next);
-}
+// PDF links opened by the device browser use a short download ticket.
+const authHeaderOrQuery = requireAuthOrTicket;
 
 router.get('/my', requireAuth, ctrl.myProperties);
 router.get('/property/:propertyId/schedule', requireAuth, ctrl.schedule);

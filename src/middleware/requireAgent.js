@@ -1,36 +1,34 @@
-const jwt = require('jsonwebtoken');
-const config = require('../config/env');
+const sessions = require('../services/authSessions');
 const AppError = require('../utils/AppError');
+const { readCookie } = require('./requireAdmin');
 
-// Sign / verify agent-portal tokens (AMS). Kept separate from resident and
-// admin tokens (own secret + a `type:'agent'` claim) so the three auth domains
-// can't be confused. Mirrors middleware/requireAdmin.js.
-function signAgentToken(payload) {
-  return jwt.sign({ ...payload, type: 'agent' }, config.agentJwt.secret, {
-    expiresIn: config.agentJwt.expiresIn,
-  });
+// Agent portal auth (AMS). Same model as the admin portal: httpOnly cookie +
+// CSRF header, or a Bearer token held in memory.
+const COOKIE = 'ya_agent';
+const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+function signAgentToken(payload, opts) {
+  return sessions.sign('agent', { ...payload, type: 'agent' }, opts);
 }
 
-// requireAgent() → any authenticated, active agent. The token only ever carries
-// active agents (login refuses non-active), so a valid token == an active agent.
 function requireAgent() {
   return (req, res, next) => {
-    const header = req.headers.authorization;
-    if (!header || !header.startsWith('Bearer ')) {
-      return next(new AppError('Missing or invalid Authorization header', 401));
-    }
-    let payload;
-    try {
-      payload = jwt.verify(header.slice(7), config.agentJwt.secret);
-    } catch (e) {
-      return next(new AppError('Invalid or expired agent token', 401));
-    }
-    if (payload.type !== 'agent') {
-      return next(new AppError('Not an agent token', 401));
-    }
-    req.agent = payload; // { sub, name, email, type }
-    return next();
+    const h = req.headers.authorization;
+    const fromHeader = h && h.startsWith('Bearer ') ? h.slice(7).trim() : null;
+    const fromCookie = fromHeader ? null : readCookie(req, COOKIE);
+    const token = fromHeader || fromCookie;
+    if (!token) return next(new AppError('Not signed in', 401));
+    sessions.verify('agent', token)
+      .then(payload => {
+        if (payload.type !== 'agent' || payload.purpose) return next(new AppError('Not signed in', 401));
+        if (fromCookie && !SAFE.has(req.method) && !sessions.csrfValid(payload, req.headers['x-csrf-token'])) {
+          return next(new AppError('Security check failed. Please reload the page.', 403));
+        }
+        req.agent = payload; // { sub, name, email, type, jti }
+        return next();
+      })
+      .catch(() => next(new AppError('Session expired. Please sign in again.', 401)));
   };
 }
 
-module.exports = { requireAgent, signAgentToken };
+module.exports = { requireAgent, signAgentToken, AGENT_COOKIE: COOKIE };

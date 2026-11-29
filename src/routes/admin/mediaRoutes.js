@@ -13,7 +13,7 @@ router.post(
   requireAdmin(),
   validate({
     body: Joi.object({
-      url: Joi.string().max(500).required(),
+      url: Joi.string().uri({ scheme: ['https'] }).max(500).required(),
       publicId: Joi.string().allow('', null).max(255),
       folder: Joi.string().allow('', null).max(120),
       label: Joi.string().allow('', null).max(200),

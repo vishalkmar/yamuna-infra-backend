@@ -9,7 +9,7 @@ const router = express.Router();
 const STEP_STATUS = ['planned', 'in_progress', 'completed', 'postponed', 'on_hold'];
 
 const imageSchema = Joi.object({
-  url: Joi.string().uri().required(),
+  url: Joi.string().uri({ scheme: ['https', 'http'] }).required(),
   caption: Joi.string().allow('', null).max(200),
 });
 
@@ -20,7 +20,7 @@ const stepSchema = Joi.object({
   completedDate: Joi.string().isoDate().allow('', null),
   percent: Joi.number().integer().min(0).max(100),
   floorsReached: Joi.string().allow('', null).max(60),
-  coverPhotoUrl: Joi.string().uri().allow('', null).max(500),
+  coverPhotoUrl: Joi.string().uri({ scheme: ['https', 'http'] }).allow('', null).max(500),
   notes: Joi.string().allow('', null).max(1000),
 });
 
@@ -44,7 +44,7 @@ const overallSchema = Joi.object({
 const updateSchema = Joi.object({
   title: Joi.string().min(2).max(200).required(),
   description: Joi.string().allow('', null).max(2000),
-  mediaUrl: Joi.string().uri().allow('', null).max(500),
+  mediaUrl: Joi.string().uri({ scheme: ['https', 'http'] }).allow('', null).max(500),
   mediaType: Joi.string().valid('image', 'video'),
 });
 

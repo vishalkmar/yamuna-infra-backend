@@ -13,10 +13,15 @@ exports.sign = asyncHandler(async (req, res) => {
     throw new AppError('Cloudinary not configured on the server (set CLOUDINARY_* in .env).', 503);
   }
   const timestamp = Math.floor(Date.now() / 1000);
-  // Signature = SHA1 of sorted params (folder, timestamp) + api_secret.
-  const toSign = `folder=${folder}&timestamp=${timestamp}`;
+  // The signature also locks the file formats, so a signed upload can't be
+  // used to host HTML/SVG/scripts on our Cloudinary account.
+  const FORMATS = { image: 'jpg,jpeg,png,webp,gif,heic', video: 'mp4,mov,webm', raw: 'pdf' };
+  const kind = FORMATS[req.query.kind] ? req.query.kind : 'image';
+  const allowedFormats = FORMATS[kind];
+  // Signature = SHA1 of alphabetically sorted params + api_secret.
+  const toSign = `allowed_formats=${allowedFormats}&folder=${folder}&timestamp=${timestamp}`;
   const signature = crypto.createHash('sha1').update(toSign + apiSecret).digest('hex');
-  return success(res, { cloudName, apiKey, timestamp, signature, folder });
+  return success(res, { cloudName, apiKey, timestamp, signature, folder, allowedFormats, kind });
 });
 
 // GET /api/admin/media?search=&folder=&page=

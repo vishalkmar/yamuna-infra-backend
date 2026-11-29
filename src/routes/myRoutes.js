@@ -1,7 +1,7 @@
 // Resident's own trail: every service booking (with what was booked, payment
 // status and the receipt) and every app transaction — /api/my/*.
 const express = require('express');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requireAuthOrTicket } = require('../middleware/auth');
 const { pool } = require('../config/db');
 const config = require('../config/env');
 const pdf = require('../services/invoiceService');
@@ -9,12 +9,9 @@ const events = require('../services/customerEvents');
 const cashfree = require('../services/cashfreeService');
 
 const router = express.Router();
-// Receipts open in the phone's downloader, which can't send headers → ?token=
-router.use((req, res, next) => {
-  if (!req.headers.authorization && req.query.token) req.headers.authorization = `Bearer ${req.query.token}`;
-  next();
-});
-router.use(requireAuth);
+// Receipt PDFs open in the phone's downloader, which can't send headers →
+// they accept a short download ticket in the URL; everything else needs the header.
+router.use((req, res, next) => (/\.pdf$/i.test(req.path) ? requireAuthOrTicket : requireAuth)(req, res, next));
 const wrap = fn => (req, res, next) => fn(req, res).then(data => res.json({ success: true, message: 'OK', data })).catch(next);
 
 const d10 = v => (v ? String(v).slice(0, 10) : null);

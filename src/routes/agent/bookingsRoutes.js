@@ -27,7 +27,7 @@ router.post('/:id/documents', validate({
   body: Joi.object({
     docType: Joi.string().valid(...DOC_TYPES).default('other'),
     label: Joi.string().max(160).allow('', null),
-    url: Joi.string().max(500).required(),
+    url: Joi.string().max(500).pattern(new RegExp('^(https?:|/files/)', 'i')) /* no javascript: links */.required(),
   }),
 }), ctrl.addDoc);
 router.delete('/documents/:docId', ctrl.deleteDoc);

@@ -7,7 +7,9 @@ const ctrl = require('../../controllers/adminAiController');
 
 const router = express.Router();
 const canWrite = requireAdmin(['superadmin', 'manager']);
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 1 } });
+const { uploadGuard } = require('../../utils/fileSniff');
+const { limits } = require('../../middleware/security');
 
 const sourceBody = Joi.object({
   type: Joi.string().valid('text', 'faq', 'url', 'instruction').default('text'),
@@ -22,7 +24,7 @@ const sourceUpdate = sourceBody.keys({
 
 router.get('/sources', requireAdmin(), ctrl.listSources);
 router.post('/sources', canWrite, validate({ body: sourceBody }), ctrl.createSource);
-router.post('/sources/upload', canWrite, upload.single('file'), ctrl.uploadSource);
+router.post('/sources/upload', canWrite, limits.upload, upload.single('file'), uploadGuard(['pdf', 'office', 'text']), ctrl.uploadSource);
 router.put('/sources/:id', canWrite, validate({ body: sourceUpdate }), ctrl.updateSource);
 router.delete('/sources/:id', canWrite, ctrl.deleteSource);
 

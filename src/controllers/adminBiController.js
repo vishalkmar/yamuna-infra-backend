@@ -8,10 +8,7 @@ exports.overview = asyncHandler(async (req, res) => {
   return success(res, { trend, inventory });
 });
 
-const csvCell = v => {
-  const s = v == null ? '' : String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
+const { csvCell } = require('../utils/csv'); // formula-injection safe
 exports.exportCsv = asyncHandler(async (req, res) => {
   const months = Math.min(Math.max(parseInt(req.query.months, 10) || 12, 1), 24);
   const trend = await M.trend(months);
