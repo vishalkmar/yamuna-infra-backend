@@ -16,7 +16,10 @@ const isProd = config.env === 'production';
 
 // ---------------------------------------------------------------- CORS
 // CORS_ORIGINS="https://admin.example.com,https://agents.example.com"
-const defaults = isProd ? [] : ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173'];
+// The admin/agent portal is always allowed (it sends cookies, so it needs the
+// credentialed CORS answer); CORS_ORIGINS can add more origins.
+const PORTAL = 'https://yamuna-infra-website.vercel.app';
+const defaults = isProd ? [PORTAL] : [PORTAL, 'http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173'];
 const allowList = new Set(
   [...defaults, ...String(process.env.CORS_ORIGINS || '').split(',')].map(s => s.trim().replace(/\/+$/, '')).filter(Boolean),
 );
